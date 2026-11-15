@@ -192,7 +192,7 @@ fn create_glass(hwnd: HWND) -> windows::core::Result<Glass> {
     let geometry = compositor.CreateRoundedRectangleGeometry()?;
     visual.SetClip(&compositor.CreateGeometricClipWithGeometry(&geometry)?)?;
     root.Children()?.InsertAtTop(&visual)?;
-    let body = match crate::liquid::Body::new(&compositor, &root, &glass_brush(&compositor)?) {
+    let body = match crate::liquid::Body::new(&compositor, &root, &glass_brush(&compositor)?, &glass_brush(&compositor)?) {
         Ok(body) => {
             body.set_visible(false);
             Some(body)

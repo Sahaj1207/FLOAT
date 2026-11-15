@@ -97,11 +97,17 @@ fn main() -> windows::core::Result<()> {
         root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         target.SetRoot(&root)?;
         let glass: CompositionBrush = compositor.CreateHostBackdropBrush()?.cast()?;
-        let mut body = liquid::Body::new(&compositor, &root, &glass)?;
+        let bubble_glass: CompositionBrush = compositor.CreateHostBackdropBrush()?.cast()?;
+        let mut body = liquid::Body::new(&compositor, &root, &glass, &bubble_glass)?;
         body.set_visible(true);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
-        let shape = |open: bool| liquid::BodyTarget {
+        // --bubble: the island stays a pill and a bubble splits off and returns.
+        let bubbles = args.iter().any(|a| a == "--bubble");
+        let shape = |step: bool| {
+            let open = step && !bubbles;
+            let bubble = (step && bubbles).then_some(liquid::BubbleTarget { size: 38.0, gap: 8.0, docked: false });
+            liquid::BodyTarget {
             x: if open { 70.0 } else { 229.0 },
             y: 10.0,
             width: if open { 580.0 } else { 262.0 },
@@ -118,7 +124,8 @@ fn main() -> windows::core::Result<()> {
             shadow: [0, 0, 0, if solid { 128 } else { 36 }],
             shadow_blur: if solid { 28.0 } else { 32.0 },
             shadow_y: 16.0,
-        };
+            bubble,
+        }};
         body.set(&shape(false), dpi, true)?;
         body.debug_hide(&hide);
         let started = std::time::Instant::now();

@@ -54,6 +54,9 @@ pub struct BodyTarget {
     pub shadow: [u8; 4],
     pub shadow_blur: f64,
     pub shadow_y: f64,
+    /// A second activity in a bubble beside the island.
+    #[serde(default)]
+    pub bubble: Option<BubbleTarget>,
 }
 
 /// The morphable numbers of a shape, in physical px: centre x, top, width,
@@ -338,36 +341,75 @@ impl Morph {
     }
 }
 
-// ---- The body -----------------------------------------------------------------
+// ---- Threshold, for the liquid neck between the island and its bubble ----------
 
-pub struct Body {
-    compositor: Compositor,
-    factory: ID2D1Factory1,
-    root: ContainerVisual,
+const CLSID_COLOR_MATRIX: GUID = GUID::from_u128(0x921f03d6_641c_47df_852d_b4bb6153ae11);
+
+/// Alpha above one half becomes solid, below becomes clear: applied after a
+/// blur, two nearby shapes merge through a smooth neck (metaballs).
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct Threshold {
+    source: IGraphicsEffectSource,
+}
+
+impl IGraphicsEffect_Impl for Threshold {
+    fn Name(&self) -> windows::core::Result<windows::core::HSTRING> {
+        Ok(HSTRING::from("threshold"))
+    }
+    fn SetName(&self, _: &HSTRING) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+impl IGraphicsEffectSource_Impl for Threshold {}
+impl IGraphicsEffectD2D1Interop_Impl for Threshold {
+    fn GetEffectId(&self) -> windows::core::Result<GUID> {
+        Ok(CLSID_COLOR_MATRIX)
+    }
+    fn GetNamedPropertyMapping(&self, _: &PCWSTR, _: *mut u32, _: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> windows::core::Result<()> {
+        Err(E_INVALIDARG.into())
+    }
+    fn GetPropertyCount(&self) -> windows::core::Result<u32> {
+        Ok(3)
+    }
+    fn GetProperty(&self, index: u32) -> windows::core::Result<IPropertyValue> {
+        match index {
+            // Black, with alpha' = 12 * alpha - 5.5 (rows: R, G, B, A, offset).
+            0 => {
+                let mut m = [0.0f32; 20];
+                m[15] = 12.0;
+                m[19] = -5.5;
+                PropertyValue::CreateSingleArray(&m)?.cast()
+            }
+            1 => PropertyValue::CreateUInt32(2)?.cast(), // straight alpha
+            2 => PropertyValue::CreateBoolean(true)?.cast(),
+            _ => Err(E_INVALIDARG.into()),
+        }
+    }
+    fn GetSource(&self, index: u32) -> windows::core::Result<IGraphicsEffectSource> {
+        if index == 0 {
+            Ok(self.source.clone())
+        } else {
+            Err(E_INVALIDARG.into())
+        }
+    }
+    fn GetSourceCount(&self) -> windows::core::Result<u32> {
+        Ok(1)
+    }
+}
+
+// ---- A shape and its spring --------------------------------------------------------
+
+/// One outline the compositor morphs: its geometry, the controller that
+/// scrubs it, the spring's progress P, and where the current morph runs.
+struct Shape {
     geometry: CompositionPathGeometry,
     controller: AnimationController,
     props: CompositionPropertySet,
-    glass: SpriteVisual,
-    fill: CompositionColorBrush,
-    rim: ShapeVisual,
-    stroke: CompositionSpriteShape,
-    shadow: DropShadow,
-    sheen: SpriteVisual,
-    sheen_brush: CompositionRadialGradientBrush,
-    edge: LayerVisual,
-    edge_stroke: CompositionSpriteShape,
     morph: Option<Morph>,
-    last: Option<BodyTarget>,
 }
 
-impl Body {
-    /// Builds the visuals under `parent`; `glass_brush` is the blurred backdrop.
-    pub fn new(compositor: &Compositor, parent: &ContainerVisual, glass_brush: &CompositionBrush) -> windows::core::Result<Self> {
-        let factory: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
-        let root = compositor.CreateContainerVisual()?;
-        root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-        parent.Children()?.InsertAtTop(&root)?;
-
+impl Shape {
+    fn new(compositor: &Compositor) -> windows::core::Result<Self> {
         let props = compositor.CreatePropertySet()?;
         props.InsertScalar(&HSTRING::from("P"), 1.0)?;
         let controller = compositor.CreateAnimationController()?;
@@ -377,7 +419,134 @@ impl Body {
         )))?;
         scrub.SetReferenceParameter(&HSTRING::from("body"), &props)?;
         controller.StartAnimation(&HSTRING::from("Progress"), &scrub)?;
-        let geometry = compositor.CreatePathGeometry()?;
+        Ok(Shape { geometry: compositor.CreatePathGeometry()?, controller, props, morph: None })
+    }
+
+    fn target(&self) -> Option<Vals> {
+        self.morph.as_ref().map(|m| m.to)
+    }
+
+    /// Spring to `to` from wherever the shape is now, keeping its speed.
+    /// Returns where the morph starts, and how long it takes to settle.
+    fn morph_to(
+        &mut self,
+        compositor: &Compositor,
+        factory: &ID2D1Factory1,
+        to: Vals,
+        omega: f32,
+        zeta: f32,
+        instant: bool,
+    ) -> windows::core::Result<(Vals, f32)> {
+        let (from, velocity) = match &self.morph {
+            Some(m) if !instant => m.now(),
+            _ => (to, (0.0, 0.0)),
+        };
+        let (dw, dh) = Vals::size(&from, &to);
+        let reach = dw * dw + dh * dh;
+        let v0 = if reach > 1.0 { (velocity.0 * dw + velocity.1 * dh) / reach } else { 0.0 };
+
+        let linear = compositor.CreateLinearEasingFunction()?;
+        let keys = compositor.CreatePathKeyFrameAnimation()?;
+        keys.SetDuration(TimeSpan { Duration: 10_000_000 })?;
+        let span = KEY_HIGH - KEY_LOW;
+        for p in [KEY_LOW, 0.0, 1.0, KEY_HIGH] {
+            let source: IGeometrySource2D = Geometry(outline(factory, &Vals::lerp(&from, &to, p))?).into();
+            keys.InsertKeyFrameWithEasingFunction((p - KEY_LOW) / span, &CompositionPath::Create(&source)?, &linear)?;
+        }
+        self.geometry.StartAnimationWithController(&HSTRING::from("Path"), &keys, &self.controller)?;
+
+        if instant || from == to {
+            self.props.InsertScalar(&HSTRING::from("P"), 1.0)?;
+            self.morph = Some(Morph { from: to, to, started: Instant::now(), spring: Spring { omega, zeta, v0: 0.0 } });
+            return Ok((to, 0.0));
+        }
+        self.props.InsertScalar(&HSTRING::from("P"), 0.0)?;
+        // Windows' own spring follows a different model (and doesn't line up
+        // with the content's), so the exact curve is sampled here, one key per
+        // frame, and the compositor plays it back on its own.
+        let spring = Spring { omega, zeta, v0 };
+        let settle = spring.settle();
+        let progress = compositor.CreateScalarKeyFrameAnimation()?;
+        progress.SetDuration(TimeSpan { Duration: (settle * 10_000_000.0) as i64 })?;
+        let steps = (settle * 120.0).ceil().max(2.0) as usize;
+        for i in 1..=steps {
+            let t = settle * i as f32 / steps as f32;
+            let value = if i == steps { 1.0 } else { spring.at(t).0 };
+            progress.InsertKeyFrameWithEasingFunction(i as f32 / steps as f32, value, &linear)?;
+        }
+        self.props.StartAnimation(&HSTRING::from("P"), &progress)?;
+        self.morph = Some(Morph { from, to, started: Instant::now(), spring });
+        Ok((from, settle))
+    }
+}
+
+/// The split bubble beside the island (a second live activity).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BubbleTarget {
+    pub size: f64,
+    pub gap: f64,
+    /// Docked: flat top, like a small notch.
+    pub docked: bool,
+}
+
+/// Where the bubble sits beside the island, or, hidden, tucked small inside
+/// its right edge (where it grows out of, and goes back into).
+fn bubble_vals(island: &BodyTarget, bubble: &BubbleTarget, shown: bool, dpi: f32) -> Vals {
+    let size = bubble.size;
+    let right = island.x + island.width;
+    let (cx, s) = if shown { (right + bubble.gap + size / 2.0, size) } else { (right - size * 0.55, size * 0.45) };
+    Vals::of(
+        &BodyTarget {
+            x: cx - s / 2.0,
+            width: s,
+            height: s,
+            top_radius: if bubble.docked { 0.0 } else { s / 2.0 },
+            bottom_radius: s / 2.0,
+            ear: 0.0,
+            smoothing: 0.0,
+            scale: 1.0,
+            bubble: None,
+            ..*island
+        },
+        dpi,
+    )
+}
+
+// ---- The body -----------------------------------------------------------------
+
+pub struct Body {
+    compositor: Compositor,
+    factory: ID2D1Factory1,
+    root: ContainerVisual,
+    island: Shape,
+    bubble: Shape,
+    bubble_layers: ContainerVisual,
+    glass: SpriteVisual,
+    bubble_glass: SpriteVisual,
+    fill: CompositionColorBrush,
+    goo: LayerVisual,
+    rim: ShapeVisual,
+    strokes: [CompositionSpriteShape; 2],
+    shadow: DropShadow,
+    sheen: SpriteVisual,
+    sheen_brush: CompositionRadialGradientBrush,
+    edge: LayerVisual,
+    edge_stroke: CompositionSpriteShape,
+    last: Option<BodyTarget>,
+}
+
+impl Body {
+    /// Builds the visuals under `parent`; `glass_brush` is the blurred backdrop
+    /// (used twice: the island and its bubble).
+    pub fn new(compositor: &Compositor, parent: &ContainerVisual, glass_brush: &CompositionBrush, bubble_glass_brush: &CompositionBrush) -> windows::core::Result<Self> {
+        let factory: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        let root = compositor.CreateContainerVisual()?;
+        root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        parent.Children()?.InsertAtTop(&root)?;
+        let island = Shape::new(compositor)?;
+        let bubble = Shape::new(compositor)?;
+        let black = compositor.CreateColorBrushWithColor(Color { A: 255, R: 0, G: 0, B: 0 })?;
 
         // Drop shadow, shaped by a live picture of the outline (a visual
         // surface), so it follows every morph and never darkens the glass more
@@ -385,9 +554,11 @@ impl Body {
         const AREA: Vector2 = Vector2 { X: 2400.0, Y: 1200.0 };
         let silhouette = compositor.CreateShapeVisual()?;
         silhouette.SetSize(AREA)?;
-        let solid = compositor.CreateSpriteShapeWithGeometry(&geometry)?;
-        solid.SetFillBrush(&compositor.CreateColorBrushWithColor(Color { A: 255, R: 0, G: 0, B: 0 })?)?;
-        silhouette.Shapes()?.Append(&solid)?;
+        for g in [&island.geometry, &bubble.geometry] {
+            let solid = compositor.CreateSpriteShapeWithGeometry(g)?;
+            solid.SetFillBrush(&black)?;
+            silhouette.Shapes()?.Append(&solid)?;
+        }
         let surface = compositor.CreateVisualSurface()?;
         surface.SetSourceVisual(&silhouette)?;
         surface.SetSourceSize(AREA)?;
@@ -403,30 +574,60 @@ impl Body {
         caster.SetShadow(&shadow)?;
         root.Children()?.InsertAtTop(&caster)?;
 
-        let layer = |brush: &CompositionBrush| -> windows::core::Result<SpriteVisual> {
+        // The liquid neck: island and bubble, blurred and thresholded, so where
+        // they're close they flow into each other. The crisp shapes sit on
+        // top, so only the neck between them shows.
+        let goo = compositor.CreateLayerVisual()?;
+        goo.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        let blobs = compositor.CreateShapeVisual()?;
+        blobs.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        for g in [&island.geometry, &bubble.geometry] {
+            let blob = compositor.CreateSpriteShapeWithGeometry(g)?;
+            blob.SetFillBrush(&black)?;
+            blobs.Shapes()?.Append(&blob)?;
+        }
+        goo.Children()?.InsertAtTop(&blobs)?;
+        let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("source"))?.cast()?;
+        let blurred: IGraphicsEffect = Blur { source, deviation: 7.0 }.into();
+        let threshold: IGraphicsEffect = Threshold { source: blurred.cast()? }.into();
+        match compositor.CreateEffectFactory(&threshold).and_then(|f| f.CreateBrush()) {
+            Ok(brush) => {
+                goo.SetEffect(&brush)?;
+                root.Children()?.InsertAtTop(&goo)?;
+            }
+            Err(e) => crate::elog!("[LIQUID] no liquid neck: {}", e.message()),
+        }
+
+        let layer = |parent: &ContainerVisual, brush: &CompositionBrush, geometry: &CompositionPathGeometry| -> windows::core::Result<SpriteVisual> {
             let v = compositor.CreateSpriteVisual()?;
             v.SetBrush(brush)?;
             v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-            v.SetClip(&compositor.CreateGeometricClipWithGeometry(&geometry)?)?;
-            root.Children()?.InsertAtTop(&v)?;
+            v.SetClip(&compositor.CreateGeometricClipWithGeometry(geometry)?)?;
+            parent.Children()?.InsertAtTop(&v)?;
             Ok(v)
         };
-        let glass = layer(glass_brush)?;
         let fill = compositor.CreateColorBrushWithColor(Color { A: 255, R: 0, G: 0, B: 0 })?;
-        layer(&fill.cast()?)?;
+        let bubble_layers = compositor.CreateContainerVisual()?;
+        bubble_layers.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        bubble_layers.SetOpacity(0.0)?;
+        root.Children()?.InsertAtTop(&bubble_layers)?;
+        let bubble_glass = layer(&bubble_layers, bubble_glass_brush, &bubble.geometry)?;
+        layer(&bubble_layers, &fill.cast()?, &bubble.geometry)?;
+        let glass = layer(&root, glass_brush, &island.geometry)?;
+        layer(&root, &fill.cast()?, &island.geometry)?;
 
         // Glass: a sheen across the top, placed over the island as it moves.
         let sheen_brush = compositor.CreateRadialGradientBrush()?;
         sheen_brush.SetMappingMode(CompositionMappingMode::Absolute)?;
         sheen_brush.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(0.0, Color { A: 46, R: 255, G: 255, B: 255 })?)?;
         sheen_brush.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(0.55, Color { A: 0, R: 255, G: 255, B: 255 })?)?;
-        let sheen = layer(&sheen_brush.cast()?)?;
+        let sheen = layer(&root, &sheen_brush.cast()?, &island.geometry)?;
 
         // Glass: the rim gathers light like the edge of a lens, and the bottom
         // sinks into shade - a wide stroke inside the outline, blurred.
         let edge = compositor.CreateLayerVisual()?;
         edge.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-        edge.SetClip(&compositor.CreateGeometricClipWithGeometry(&geometry)?)?;
+        edge.SetClip(&compositor.CreateGeometricClipWithGeometry(&island.geometry)?)?;
         let glow = compositor.CreateLinearGradientBrush()?;
         glow.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         glow.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
@@ -435,7 +636,7 @@ impl Body {
         }
         let edge_shapes = compositor.CreateShapeVisual()?;
         edge_shapes.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-        let edge_stroke = compositor.CreateSpriteShapeWithGeometry(&geometry)?;
+        let edge_stroke = compositor.CreateSpriteShapeWithGeometry(&island.geometry)?;
         edge_stroke.SetStrokeBrush(&glow)?;
         edge_stroke.SetStrokeThickness(18.0)?;
         edge_shapes.Shapes()?.Append(&edge_stroke)?;
@@ -457,29 +658,36 @@ impl Body {
         }
         let rim = compositor.CreateShapeVisual()?;
         rim.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-        let stroke = compositor.CreateSpriteShapeWithGeometry(&geometry)?;
+        let stroke = compositor.CreateSpriteShapeWithGeometry(&island.geometry)?;
         stroke.SetStrokeBrush(&gradient)?;
-        stroke.SetStrokeThickness(1.2)?;
         rim.Shapes()?.Append(&stroke)?;
         root.Children()?.InsertAtTop(&rim)?;
+        // The bubble's rim lives with the bubble, so it fades with it.
+        let bubble_rim = compositor.CreateShapeVisual()?;
+        bubble_rim.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        let bubble_stroke = compositor.CreateSpriteShapeWithGeometry(&bubble.geometry)?;
+        bubble_stroke.SetStrokeBrush(&gradient)?;
+        bubble_rim.Shapes()?.Append(&bubble_stroke)?;
+        bubble_layers.Children()?.InsertAtTop(&bubble_rim)?;
 
         Ok(Body {
             compositor: compositor.clone(),
             factory,
             root,
-            geometry,
-            controller,
-            props,
+            island,
+            bubble,
+            bubble_layers,
             glass,
+            bubble_glass,
             fill,
+            goo,
             rim,
-            stroke,
+            strokes: [stroke, bubble_stroke],
             shadow,
             sheen,
             sheen_brush,
             edge,
             edge_stroke,
-            morph: None,
             last: None,
         })
     }
@@ -494,6 +702,7 @@ impl Body {
                 "edge" => self.edge.SetIsVisible(false),
                 "rim" => self.rim.SetIsVisible(false),
                 "glass" => self.glass.SetIsVisible(false),
+                "goo" => self.goo.SetIsVisible(false),
                 _ => Ok(()),
             };
         }
@@ -501,11 +710,6 @@ impl Body {
 
     pub fn set_visible(&self, visible: bool) {
         let _ = self.root.SetIsVisible(visible);
-    }
-
-    fn path(&self, v: &Vals) -> windows::core::Result<CompositionPath> {
-        let source: IGeometrySource2D = Geometry(outline(&self.factory, v)?).into();
-        CompositionPath::Create(&source)
     }
 
     /// Morph to `target` (or jump, when `instant`). `dpi` is the scale factor.
@@ -525,41 +729,62 @@ impl Body {
             let shade = if target.glass { (22, 22, 28) } else { (0, 0, 0) };
             self.fill.SetColor(Color { A: alpha, R: shade.0, G: shade.1, B: shade.2 })?;
             self.glass.SetIsVisible(target.glass)?;
+            self.bubble_glass.SetIsVisible(target.glass)?;
             self.rim.SetIsVisible(target.glass)?;
             self.sheen.SetIsVisible(target.glass)?;
             self.edge.SetIsVisible(target.glass)?;
-            self.stroke.SetStrokeThickness(1.2 * dpi)?;
+            // The neck is solid black: only for the solid style.
+            self.goo.SetIsVisible(!target.glass)?;
+            for stroke in &self.strokes {
+                stroke.SetStrokeThickness(1.2 * dpi)?;
+            }
             self.edge_stroke.SetStrokeThickness(18.0 * dpi)?;
         }
+        let bubble_was = self.last.and_then(|l| l.bubble);
         self.last = Some(*target);
-        if self.morph.as_ref().is_some_and(|m| m.to == to) && !instant {
-            return Ok(());
+        let omega = std::f32::consts::TAU / target.period.max(0.05) as f32;
+        let zeta = target.damping.clamp(0.05, 1.5) as f32;
+
+        if self.island.target() != Some(to) || instant {
+            let (from, _) = self.island.morph_to(&self.compositor, &self.factory, to, omega, zeta, instant)?;
+            self.follow_sheen(&from, &to)?;
         }
 
-        // Where the island is now, and how fast it's growing.
-        let (from, velocity) = match &self.morph {
-            Some(m) if !instant => m.now(),
-            _ => (to, (0.0, 0.0)),
-        };
-        let (dw, dh) = Vals::size(&from, &to);
-        let reach = dw * dw + dh * dh;
-        let v0 = if reach > 1.0 { (velocity.0 * dw + velocity.1 * dh) / reach } else { 0.0 };
-
-        let linear = self.compositor.CreateLinearEasingFunction()?;
-        let keys = self.compositor.CreatePathKeyFrameAnimation()?;
-        keys.SetDuration(TimeSpan { Duration: 10_000_000 })?;
-        let span = KEY_HIGH - KEY_LOW;
-        for p in [KEY_LOW, 0.0, 1.0, KEY_HIGH] {
-            keys.InsertKeyFrameWithEasingFunction((p - KEY_LOW) / span, &self.path(&Vals::lerp(&from, &to, p))?, &linear)?;
+        // The bubble grows out of the island's edge and goes back into it.
+        let shown = target.bubble.is_some();
+        let Some(spec) = target.bubble.or(bubble_was) else { return Ok(()) };
+        let bubble_to = bubble_vals(target, &spec, shown, dpi);
+        // A touch softer than the island, so the drop visibly stretches away.
+        let (b_omega, b_zeta) = (omega / 1.35, zeta * 0.9);
+        if self.bubble.target() != Some(bubble_to) || instant {
+            if shown && bubble_was.is_none() && !instant {
+                // Start tucked inside the island, wherever that is now.
+                let tucked = bubble_vals(target, &spec, false, dpi);
+                self.bubble.morph_to(&self.compositor, &self.factory, tucked, b_omega, b_zeta, true)?;
+            }
+            let (_, settle) = self.bubble.morph_to(&self.compositor, &self.factory, bubble_to, b_omega, b_zeta, instant)?;
+            if shown {
+                self.bubble_layers.SetOpacity(1.0)?;
+            } else {
+                // Fade only at the very end, once it's back inside the island.
+                let fade = self.compositor.CreateScalarKeyFrameAnimation()?;
+                fade.SetDuration(TimeSpan { Duration: ((settle.max(0.05)) * 10_000_000.0) as i64 })?;
+                fade.InsertKeyFrame(0.7, 1.0)?;
+                fade.InsertKeyFrame(1.0, 0.0)?;
+                self.bubble_layers.StartAnimation(&HSTRING::from("Opacity"), &fade)?;
+            }
         }
-        self.geometry.StartAnimationWithController(&HSTRING::from("Path"), &keys, &self.controller)?;
-        // The sheen's ellipse, relative to the island: centred 30% across and
-        // above the top, reaching 1.1x its size. Linear in the morph, like the outline.
+        Ok(())
+    }
+
+    /// Keep the sheen's ellipse over the island through a morph: centred 30%
+    /// across and above the top, reaching 1.1x its size, linear like the outline.
+    fn follow_sheen(&self, from: &Vals, to: &Vals) -> windows::core::Result<()> {
         let ellipse = |v: &Vals| {
             let [cx, y0, w, h, ..] = v.0;
             ((cx - w / 2.0 + 0.3 * w, y0 - 0.2 * h), (1.1 * w, 1.1 * h))
         };
-        let ((fc, fr), (tc, tr)) = (ellipse(&from), ellipse(&to));
+        let ((fc, fr), (tc, tr)) = (ellipse(from), ellipse(to));
         for (property, a, b) in [("EllipseCenter", fc, tc), ("EllipseRadius", fr, tr)] {
             let follow = self.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!(
                 "Vector2({} + ({}) * body.P, {} + ({}) * body.P)",
@@ -568,33 +793,9 @@ impl Body {
                 a.1,
                 b.1 - a.1
             )))?;
-            follow.SetReferenceParameter(&HSTRING::from("body"), &self.props)?;
+            follow.SetReferenceParameter(&HSTRING::from("body"), &self.island.props)?;
             self.sheen_brush.StartAnimation(&HSTRING::from(property), &follow)?;
         }
-
-        let omega = std::f32::consts::TAU / target.period.max(0.05) as f32;
-        let zeta = target.damping.clamp(0.05, 1.5) as f32;
-        if instant || reach <= 1.0 && from == to {
-            self.props.InsertScalar(&HSTRING::from("P"), 1.0)?;
-            self.morph = Some(Morph { from: to, to, started: Instant::now(), spring: Spring { omega, zeta, v0: 0.0 } });
-            return Ok(());
-        }
-        self.props.InsertScalar(&HSTRING::from("P"), 0.0)?;
-        // Windows' own spring follows a different model (and doesn't line up
-        // with the content's), so the exact curve is sampled here, one key per
-        // frame, and the compositor plays it back on its own.
-        let spring = Spring { omega, zeta, v0 };
-        let settle = spring.settle();
-        let keys = self.compositor.CreateScalarKeyFrameAnimation()?;
-        keys.SetDuration(TimeSpan { Duration: (settle * 10_000_000.0) as i64 })?;
-        let steps = (settle * 120.0).ceil().max(2.0) as usize;
-        for i in 1..=steps {
-            let t = settle * i as f32 / steps as f32;
-            let value = if i == steps { 1.0 } else { spring.at(t).0 };
-            keys.InsertKeyFrameWithEasingFunction(i as f32 / steps as f32, value, &linear)?;
-        }
-        self.props.StartAnimation(&HSTRING::from("P"), &keys)?;
-        self.morph = Some(Morph { from, to, started: Instant::now(), spring });
         Ok(())
     }
 }
