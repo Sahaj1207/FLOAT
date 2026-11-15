@@ -76,6 +76,7 @@ pub fn run() {
             window::get_island_attached,
             backdrop::set_backdrop,
             backdrop::glass_supported,
+            backdrop::glass_effects_enabled,
             backdrop::island_body,
             window::island_drag_started,
             autostart::get_autostart,

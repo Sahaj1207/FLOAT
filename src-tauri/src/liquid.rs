@@ -13,13 +13,17 @@
 
 use serde::Deserialize;
 use std::time::Instant;
-use windows::core::{implement, ComInterface, HSTRING};
-use windows::Foundation::Numerics::Vector2;
-use windows::Foundation::TimeSpan;
+use windows::core::{implement, ComInterface, GUID, HSTRING, PCWSTR};
+use windows::Foundation::Numerics::{Vector2, Vector3};
+use windows::Foundation::{IPropertyValue, PropertyValue, TimeSpan};
+use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
+use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D_POINT_2F};
 use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Factory, ID2D1Factory1, ID2D1Geometry, D2D1_FACTORY_TYPE_SINGLE_THREADED};
-use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop, IGeometrySource2DInterop_Impl};
+use windows::Win32::System::WinRT::Graphics::Direct2D::{
+    IGeometrySource2DInterop, IGeometrySource2DInterop_Impl, IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
+};
 use windows::UI::Color;
 use windows::UI::Composition::*;
 
@@ -46,6 +50,10 @@ pub struct BodyTarget {
     /// Spring: period of oscillation (seconds) and damping ratio.
     pub period: f64,
     pub damping: f64,
+    /// Drop shadow: RGBA colour (alpha 0 = none), blur and downward offset in logical px.
+    pub shadow: [u8; 4],
+    pub shadow_blur: f64,
+    pub shadow_y: f64,
 }
 
 /// The morphable numbers of a shape, in physical px: centre x, top, width,
@@ -215,6 +223,56 @@ impl IGeometrySource2DInterop_Impl for Geometry {
     }
 }
 
+// ---- Blur, for the soft glow inside the rim -------------------------------------
+
+const CLSID_GAUSSIAN_BLUR: GUID = GUID::from_u128(0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5);
+
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct Blur {
+    source: IGraphicsEffectSource,
+    deviation: f32,
+}
+
+impl IGraphicsEffect_Impl for Blur {
+    fn Name(&self) -> windows::core::Result<windows::core::HSTRING> {
+        Ok(HSTRING::from("blur"))
+    }
+    fn SetName(&self, _: &HSTRING) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+impl IGraphicsEffectSource_Impl for Blur {}
+impl IGraphicsEffectD2D1Interop_Impl for Blur {
+    fn GetEffectId(&self) -> windows::core::Result<GUID> {
+        Ok(CLSID_GAUSSIAN_BLUR)
+    }
+    fn GetNamedPropertyMapping(&self, _: &PCWSTR, _: *mut u32, _: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> windows::core::Result<()> {
+        Err(E_INVALIDARG.into())
+    }
+    // Standard deviation, optimization (balanced) and border mode (soft).
+    fn GetPropertyCount(&self) -> windows::core::Result<u32> {
+        Ok(3)
+    }
+    fn GetProperty(&self, index: u32) -> windows::core::Result<IPropertyValue> {
+        match index {
+            0 => PropertyValue::CreateSingle(self.deviation)?.cast(),
+            1 => PropertyValue::CreateUInt32(1)?.cast(),
+            2 => PropertyValue::CreateUInt32(0)?.cast(),
+            _ => Err(E_INVALIDARG.into()),
+        }
+    }
+    fn GetSource(&self, index: u32) -> windows::core::Result<IGraphicsEffectSource> {
+        if index == 0 {
+            Ok(self.source.clone())
+        } else {
+            Err(E_INVALIDARG.into())
+        }
+    }
+    fn GetSourceCount(&self) -> windows::core::Result<u32> {
+        Ok(1)
+    }
+}
+
 // ---- Spring -----------------------------------------------------------------
 
 /// A damped spring from 0 to 1, the same model the compositor runs, so we
@@ -293,6 +351,11 @@ pub struct Body {
     fill: CompositionColorBrush,
     rim: ShapeVisual,
     stroke: CompositionSpriteShape,
+    shadow: DropShadow,
+    sheen: SpriteVisual,
+    sheen_brush: CompositionRadialGradientBrush,
+    edge: LayerVisual,
+    edge_stroke: CompositionSpriteShape,
     morph: Option<Morph>,
     last: Option<BodyTarget>,
 }
@@ -316,6 +379,30 @@ impl Body {
         controller.StartAnimation(&HSTRING::from("Progress"), &scrub)?;
         let geometry = compositor.CreatePathGeometry()?;
 
+        // Drop shadow, shaped by a live picture of the outline (a visual
+        // surface), so it follows every morph and never darkens the glass more
+        // than the web version did.
+        const AREA: Vector2 = Vector2 { X: 2400.0, Y: 1200.0 };
+        let silhouette = compositor.CreateShapeVisual()?;
+        silhouette.SetSize(AREA)?;
+        let solid = compositor.CreateSpriteShapeWithGeometry(&geometry)?;
+        solid.SetFillBrush(&compositor.CreateColorBrushWithColor(Color { A: 255, R: 0, G: 0, B: 0 })?)?;
+        silhouette.Shapes()?.Append(&solid)?;
+        let surface = compositor.CreateVisualSurface()?;
+        surface.SetSourceVisual(&silhouette)?;
+        surface.SetSourceSize(AREA)?;
+        let mask = compositor.CreateSurfaceBrushWithSurface(&surface)?;
+        mask.SetStretch(CompositionStretch::None)?;
+        mask.SetHorizontalAlignmentRatio(0.0)?;
+        mask.SetVerticalAlignmentRatio(0.0)?;
+        let shadow = compositor.CreateDropShadow()?;
+        shadow.SetMask(&mask)?;
+        shadow.SetOpacity(0.0)?;
+        let caster = compositor.CreateSpriteVisual()?;
+        caster.SetSize(AREA)?;
+        caster.SetShadow(&shadow)?;
+        root.Children()?.InsertAtTop(&caster)?;
+
         let layer = |brush: &CompositionBrush| -> windows::core::Result<SpriteVisual> {
             let v = compositor.CreateSpriteVisual()?;
             v.SetBrush(brush)?;
@@ -327,6 +414,39 @@ impl Body {
         let glass = layer(glass_brush)?;
         let fill = compositor.CreateColorBrushWithColor(Color { A: 255, R: 0, G: 0, B: 0 })?;
         layer(&fill.cast()?)?;
+
+        // Glass: a sheen across the top, placed over the island as it moves.
+        let sheen_brush = compositor.CreateRadialGradientBrush()?;
+        sheen_brush.SetMappingMode(CompositionMappingMode::Absolute)?;
+        sheen_brush.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(0.0, Color { A: 46, R: 255, G: 255, B: 255 })?)?;
+        sheen_brush.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(0.55, Color { A: 0, R: 255, G: 255, B: 255 })?)?;
+        let sheen = layer(&sheen_brush.cast()?)?;
+
+        // Glass: the rim gathers light like the edge of a lens, and the bottom
+        // sinks into shade - a wide stroke inside the outline, blurred.
+        let edge = compositor.CreateLayerVisual()?;
+        edge.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        edge.SetClip(&compositor.CreateGeometricClipWithGeometry(&geometry)?)?;
+        let glow = compositor.CreateLinearGradientBrush()?;
+        glow.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        glow.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        for (offset, c) in [(0.0, Color { A: 51, R: 255, G: 255, B: 255 }), (0.6, Color { A: 20, R: 255, G: 255, B: 255 }), (1.0, Color { A: 77, R: 0, G: 0, B: 0 })] {
+            glow.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(offset, c)?)?;
+        }
+        let edge_shapes = compositor.CreateShapeVisual()?;
+        edge_shapes.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        let edge_stroke = compositor.CreateSpriteShapeWithGeometry(&geometry)?;
+        edge_stroke.SetStrokeBrush(&glow)?;
+        edge_stroke.SetStrokeThickness(18.0)?;
+        edge_shapes.Shapes()?.Append(&edge_stroke)?;
+        edge.Children()?.InsertAtTop(&edge_shapes)?;
+        let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("source"))?.cast()?;
+        let blur: IGraphicsEffect = Blur { source, deviation: 7.5 }.into();
+        match compositor.CreateEffectFactory(&blur).and_then(|f| f.CreateBrush()) {
+            Ok(brush) => edge.SetEffect(&brush)?,
+            Err(e) => crate::elog!("[LIQUID] edge glow without blur: {}", e.message()),
+        }
+        root.Children()?.InsertAtTop(&edge)?;
 
         // Lit rim: light catches the top-left and bottom-right corners.
         let gradient = compositor.CreateLinearGradientBrush()?;
@@ -343,7 +463,40 @@ impl Body {
         rim.Shapes()?.Append(&stroke)?;
         root.Children()?.InsertAtTop(&rim)?;
 
-        Ok(Body { compositor: compositor.clone(), factory, root, geometry, controller, props, glass, fill, rim, stroke, morph: None, last: None })
+        Ok(Body {
+            compositor: compositor.clone(),
+            factory,
+            root,
+            geometry,
+            controller,
+            props,
+            glass,
+            fill,
+            rim,
+            stroke,
+            shadow,
+            sheen,
+            sheen_brush,
+            edge,
+            edge_stroke,
+            morph: None,
+            last: None,
+        })
+    }
+
+    /// Test bench only (examples/liquid_body.rs): hide named layers.
+    #[allow(dead_code)]
+    pub fn debug_hide(&self, names: &[String]) {
+        for name in names {
+            let _ = match name.as_str() {
+                "shadow" => self.shadow.SetOpacity(0.0),
+                "sheen" => self.sheen.SetIsVisible(false),
+                "edge" => self.edge.SetIsVisible(false),
+                "rim" => self.rim.SetIsVisible(false),
+                "glass" => self.glass.SetIsVisible(false),
+                _ => Ok(()),
+            };
+        }
     }
 
     pub fn set_visible(&self, visible: bool) {
@@ -358,6 +511,14 @@ impl Body {
     /// Morph to `target` (or jump, when `instant`). `dpi` is the scale factor.
     pub fn set(&mut self, target: &BodyTarget, dpi: f32, instant: bool) -> windows::core::Result<()> {
         let to = Vals::of(target, dpi);
+        let shadow_changed = self.last.map_or(true, |l| l.shadow != target.shadow || l.shadow_blur != target.shadow_blur || l.shadow_y != target.shadow_y);
+        if shadow_changed {
+            let [r, g, b, a] = target.shadow;
+            self.shadow.SetColor(Color { A: 255, R: r, G: g, B: b })?;
+            self.shadow.SetOpacity(a as f32 / 255.0)?;
+            self.shadow.SetBlurRadius(target.shadow_blur as f32 * dpi)?;
+            self.shadow.SetOffset(Vector3 { X: 0.0, Y: target.shadow_y as f32 * dpi, Z: 0.0 })?;
+        }
         let style_changed = self.last.map_or(true, |l| l.glass != target.glass || l.tint != target.tint);
         if style_changed {
             let alpha = if target.glass { (target.tint.clamp(0.0, 1.0) * 255.0) as u8 } else { 255 };
@@ -365,7 +526,10 @@ impl Body {
             self.fill.SetColor(Color { A: alpha, R: shade.0, G: shade.1, B: shade.2 })?;
             self.glass.SetIsVisible(target.glass)?;
             self.rim.SetIsVisible(target.glass)?;
+            self.sheen.SetIsVisible(target.glass)?;
+            self.edge.SetIsVisible(target.glass)?;
             self.stroke.SetStrokeThickness(1.2 * dpi)?;
+            self.edge_stroke.SetStrokeThickness(18.0 * dpi)?;
         }
         self.last = Some(*target);
         if self.morph.as_ref().is_some_and(|m| m.to == to) && !instant {
@@ -389,6 +553,24 @@ impl Body {
             keys.InsertKeyFrameWithEasingFunction((p - KEY_LOW) / span, &self.path(&Vals::lerp(&from, &to, p))?, &linear)?;
         }
         self.geometry.StartAnimationWithController(&HSTRING::from("Path"), &keys, &self.controller)?;
+        // The sheen's ellipse, relative to the island: centred 30% across and
+        // above the top, reaching 1.1x its size. Linear in the morph, like the outline.
+        let ellipse = |v: &Vals| {
+            let [cx, y0, w, h, ..] = v.0;
+            ((cx - w / 2.0 + 0.3 * w, y0 - 0.2 * h), (1.1 * w, 1.1 * h))
+        };
+        let ((fc, fr), (tc, tr)) = (ellipse(&from), ellipse(&to));
+        for (property, a, b) in [("EllipseCenter", fc, tc), ("EllipseRadius", fr, tr)] {
+            let follow = self.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!(
+                "Vector2({} + ({}) * body.P, {} + ({}) * body.P)",
+                a.0,
+                b.0 - a.0,
+                a.1,
+                b.1 - a.1
+            )))?;
+            follow.SetReferenceParameter(&HSTRING::from("body"), &self.props)?;
+            self.sheen_brush.StartAnimation(&HSTRING::from(property), &follow)?;
+        }
 
         let omega = std::f32::consts::TAU / target.period.max(0.05) as f32;
         let zeta = target.damping.clamp(0.05, 1.5) as f32;

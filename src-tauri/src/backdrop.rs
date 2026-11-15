@@ -340,6 +340,41 @@ pub fn island_body(target: Option<crate::liquid::BodyTarget>, instant: bool) {
     apply();
 }
 
+/// Whether Windows is drawing blur right now. Battery Saver and the
+/// Transparency effects switch turn it off (separately - Battery Saver
+/// doesn't change the effects setting), and then the blur comes out black;
+/// the island uses its solid style instead, as macOS and iOS do.
+#[tauri::command]
+pub fn glass_effects_enabled() -> bool {
+    use windows::System::Power::{EnergySaverStatus, PowerManager};
+    let effects = windows::UI::ViewManagement::UISettings::new().and_then(|s| s.AdvancedEffectsEnabled()).unwrap_or(true);
+    let saver = PowerManager::EnergySaverStatus().map_or(false, |s| s == EnergySaverStatus::On);
+    effects && !saver
+}
+
+/// Tell the island when Windows turns its effects on or off.
+pub fn watch_effects(app: tauri::AppHandle) {
+    use tauri::Emitter;
+    static SETTINGS: std::sync::OnceLock<Option<windows::UI::ViewManagement::UISettings>> = std::sync::OnceLock::new();
+    let changed = move || {
+        let _ = app.emit("glass-effects", glass_effects_enabled());
+    };
+    let on_saver = changed.clone();
+    let _ = windows::System::Power::PowerManager::EnergySaverStatusChanged(&windows::Foundation::EventHandler::new(move |_, _| {
+        on_saver();
+        Ok(())
+    }));
+    SETTINGS.get_or_init(|| {
+        let settings = windows::UI::ViewManagement::UISettings::new().ok()?;
+        let handler = windows::Foundation::TypedEventHandler::new(move |_: &Option<windows::UI::ViewManagement::UISettings>, _| {
+            changed();
+            Ok(())
+        });
+        settings.AdvancedEffectsEnabledChanged(&handler).ok()?;
+        Some(settings)
+    });
+}
+
 /// Real glass needs Windows 11.
 #[tauri::command]
 pub fn glass_supported() -> bool {

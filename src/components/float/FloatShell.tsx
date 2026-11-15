@@ -30,6 +30,8 @@ import {
   getPrivacyState,
   subscribeToBluetoothDevice,
   isGlassSupported,
+  glassEffectsEnabled,
+  subscribeToGlassEffects,
   getBluetoothBattery,
   subscribeToFileDrag,
   subscribeToBrightness,
@@ -124,6 +126,28 @@ const SKIP_COOLDOWN_MS = 600;
 const SWIPE_DISMISS_PX = 12;
 
 const DOUBLE_TAP_WINDOW_MS = 250;
+
+/** "hsl(210 60% 64%)" (useArtColor's format) as 0-255 RGB. */
+function hslToRgb(color: string): [number, number, number] | null {
+  const m = /hsl\(([\d.]+)\s+([\d.]+)%\s+([\d.]+)%\)/.exec(color);
+  if (!m) return null;
+  const [h, s, l] = [+m[1], +m[2] / 100, +m[3] / 100];
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+  return [f(0), f(8), f(4)];
+}
+
+/** Liquid motion's shadow, the same as the web body's drop-shadows: the album
+ *  deep shadow under the open solid panel, the album glow while music plays,
+ *  a soft one under glass, and none on the docked pill. */
+function liquidShadow(glowColor: string | null, glass: boolean, expanded: boolean) {
+  const glow = glowColor ? hslToRgb(glowColor) : null;
+  if (!glass && expanded) return { shadow: [0, 0, 0, 128] as [number, number, number, number], shadowBlur: 28, shadowY: 16 };
+  if (glow) return { shadow: [...glow, 82] as [number, number, number, number], shadowBlur: 9, shadowY: 3 };
+  if (glass) return { shadow: [0, 0, 0, 36] as [number, number, number, number], shadowBlur: 32, shadowY: 16 };
+  return { shadow: [0, 0, 0, 0] as [number, number, number, number], shadowBlur: 0, shadowY: 0 };
+}
 const IDLE_TO_ORB_DELAY_MS = 3000;
 const HOVER_OPEN_MS = { short: 140, normal: 280, long: 550 };
 const HOVER_CLOSE_MS = 320;
@@ -190,8 +214,15 @@ const FloatShell: React.FC = () => {
   const searchShowingRef = useRef(false);
   // Windows 10 has no real glass; the island stays solid there.
   const [glassSupported, setGlassSupported] = useState(true);
+  const [glassEffects, setGlassEffects] = useState(true);
   useEffect(() => {
     isGlassSupported().then(setGlassSupported);
+    // Battery Saver or Transparency effects off: Windows draws no blur.
+    glassEffectsEnabled().then(setGlassEffects);
+    const unlisten = subscribeToGlassEffects(setGlassEffects);
+    return () => {
+      unlisten.then((fn) => fn());
+    };
   }, []);
   const pasteShowingRef = useRef(false);
 
@@ -1175,7 +1206,7 @@ const FloatShell: React.FC = () => {
 
   // --- Surface: solid black or liquid glass ------------------------------
   // Auto = black while docked at the top (notch or pill), glass once it floats.
-  const glass = glassSupported && (settings.visualStyle === "glass" || (settings.visualStyle === "auto" && !(attached && !isOrb)));
+  const glass = glassSupported && glassEffects && (settings.visualStyle === "glass" || (settings.visualStyle === "auto" && !(attached && !isOrb)));
   const glassRef = useRef(glass);
   glassRef.current = glass;
   // Liquid motion: Windows draws and springs the body; the web view draws content.
@@ -1283,11 +1314,12 @@ const FloatShell: React.FC = () => {
         tint: settings.transparency * 0.5,
         period: (2 * Math.PI) / Math.sqrt(spring.stiffness / mass),
         damping: spring.damping / (2 * Math.sqrt(spring.stiffness * mass)),
+        ...liquidShadow(accentGlow ? accent : null, glass, isExpanded),
       },
       !liquidShown.current
     );
     liquidShown.current = true;
-  }, [liquid, islandWidth, islandHeight, islandTop, topRadius, bottomRadius, ear, isCapsule, pressScale, glass, settings.transparency, settings.animationIntensity]);
+  }, [liquid, islandWidth, islandHeight, islandTop, topRadius, bottomRadius, ear, isCapsule, pressScale, glass, settings.transparency, settings.animationIntensity, accentGlow, accent, isExpanded]);
 
   const prevGeometryRef = useRef({ width: islandWidth, height: islandHeight });
   useEffect(() => {
