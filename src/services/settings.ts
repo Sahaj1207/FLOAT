@@ -44,6 +44,7 @@ export interface FloatSettings {
   middleClickPlayPause: boolean; // middle-click on the island plays / pauses, default true
   downloadAlerts: boolean;       // show finished downloads and Nearby Share files, default true
   musicWaves: boolean;           // glowing waves behind the player that move with the music, default true
+  liquidMotion: boolean;         // the island's body is drawn and sprung by the Windows compositor (preview), default false
   focusNotifications: FocusNotifications; // "hold" | "quiet", default "hold"
   idleClock: IdleClock;          // "off" | "time" | "timeDate", default "off"
   meetingAlerts: boolean;        // show the next meeting in the island 10 min before, default true
@@ -82,6 +83,7 @@ export const DEFAULT_FLOAT_SETTINGS: FloatSettings = {
   middleClickPlayPause: true,
   downloadAlerts: true,
   musicWaves: true,
+  liquidMotion: false,
   focusNotifications: "hold",
   idleClock: "off",
   meetingAlerts: true,
@@ -222,6 +224,7 @@ export function loadSettings(): FloatSettings {
       middleClickPlayPause: bool(parsed.middleClickPlayPause, DEFAULT_FLOAT_SETTINGS.middleClickPlayPause),
       downloadAlerts: bool(parsed.downloadAlerts, DEFAULT_FLOAT_SETTINGS.downloadAlerts),
       musicWaves: bool(parsed.musicWaves, DEFAULT_FLOAT_SETTINGS.musicWaves),
+      liquidMotion: bool(parsed.liquidMotion, DEFAULT_FLOAT_SETTINGS.liquidMotion),
       focusNotifications: pick(parsed.focusNotifications, ["hold", "quiet"] as const, DEFAULT_FLOAT_SETTINGS.focusNotifications),
       idleClock: pick(parsed.idleClock, ["off", "time", "timeDate"] as const, DEFAULT_FLOAT_SETTINGS.idleClock),
       meetingAlerts: bool(parsed.meetingAlerts, DEFAULT_FLOAT_SETTINGS.meetingAlerts),

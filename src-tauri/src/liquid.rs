@@ -1,0 +1,418 @@
+//! The island's body drawn and animated by the Windows compositor.
+//!
+//! The outline (glass or solid fill, tint and lit rim) lives in the backdrop
+//! window's visual tree. Each change of shape is one message: the outline is
+//! built for where the island is now and where it's going, and a spring in
+//! the compositor morphs between them at the display's refresh rate, with no
+//! per-frame work here and no lag between the glass and its edge. The web
+//! view above draws only the island's content.
+//!
+//! Outlines use the same continuous-corner construction as
+//! src/island/shape.ts, written with lines and cubics only and the same
+//! segments for every shape (docked "ears" included), so any two can morph.
+
+use serde::Deserialize;
+use std::time::Instant;
+use windows::core::{implement, ComInterface, HSTRING};
+use windows::Foundation::Numerics::Vector2;
+use windows::Foundation::TimeSpan;
+use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D_POINT_2F};
+use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Factory, ID2D1Factory1, ID2D1Geometry, D2D1_FACTORY_TYPE_SINGLE_THREADED};
+use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop, IGeometrySource2DInterop_Impl};
+use windows::UI::Color;
+use windows::UI::Composition::*;
+
+/// Where the island should be, in logical px relative to the island window.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BodyTarget {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub top_radius: f64,
+    pub bottom_radius: f64,
+    /// Concave ears joining a docked notch to the screen edge (0 = none).
+    pub ear: f64,
+    /// 0 = circular corners (capsules), 0.6 = iOS continuous corners.
+    pub smoothing: f64,
+    /// Press squish, from the top centre.
+    pub scale: f64,
+    /// Liquid glass (true) or solid black (false).
+    pub glass: bool,
+    /// How dark the glass tint is, 0..1.
+    pub tint: f64,
+    /// Spring: period of oscillation (seconds) and damping ratio.
+    pub period: f64,
+    pub damping: f64,
+}
+
+/// The morphable numbers of a shape, in physical px: centre x, top, width,
+/// height, top and bottom radius, ear, smoothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Vals([f32; 8]);
+
+impl Vals {
+    fn of(t: &BodyTarget, dpi: f32) -> Self {
+        let s = t.scale as f32;
+        let (w, h) = (t.width as f32 * s, t.height as f32 * s);
+        let cx = (t.x + t.width / 2.0) as f32;
+        Vals([
+            cx * dpi,
+            t.y as f32 * dpi,
+            w * dpi,
+            h * dpi,
+            t.top_radius as f32 * s * dpi,
+            t.bottom_radius as f32 * s * dpi,
+            t.ear as f32 * s * dpi,
+            t.smoothing as f32,
+        ])
+    }
+    fn lerp(a: &Vals, b: &Vals, p: f32) -> Vals {
+        let mut v = a.0;
+        for i in 0..8 {
+            v[i] = a.0[i] + (b.0[i] - a.0[i]) * p;
+        }
+        Vals(v)
+    }
+    /// Size of a change, for carrying velocity from one morph to the next.
+    fn size(a: &Vals, b: &Vals) -> (f32, f32) {
+        (b.0[2] - a.0[2], b.0[3] - a.0[3])
+    }
+}
+
+// ---- Outline --------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct Corner {
+    smoothing: f32,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    p: f32,
+    s: f32,
+    r: f32,
+}
+
+fn corner(r: f32, smoothing: f32, budget: f32) -> Corner {
+    let r = r.clamp(0.01, budget.max(0.01));
+    let smoothing = smoothing.clamp(0.0, (budget / r - 1.0).max(0.0));
+    let p = (1.0 + smoothing) * r;
+    let arc = 90.0 * (1.0 - smoothing);
+    let s = (arc / 2.0f32).to_radians().sin() * r * std::f32::consts::SQRT_2;
+    let alpha = (90.0 - arc) / 2.0;
+    let p3_to_p4 = r * (alpha / 2.0f32).to_radians().tan();
+    let beta = 45.0 * smoothing;
+    let c = p3_to_p4 * beta.to_radians().cos();
+    let d = c * beta.to_radians().tan();
+    let b = (p - s - c - d) / 3.0;
+    Corner { smoothing, a: 2.0 * b, b, c, d, p, s, r }
+}
+
+fn pt(x: f32, y: f32) -> D2D_POINT_2F {
+    D2D_POINT_2F { x, y }
+}
+
+fn bezier(p1: D2D_POINT_2F, p2: D2D_POINT_2F, p3: D2D_POINT_2F) -> D2D1_BEZIER_SEGMENT {
+    D2D1_BEZIER_SEGMENT { point1: p1, point2: p2, point3: p3 }
+}
+
+/// A convex continuous corner as three cubics, from `start` along `u`
+/// turning toward `v`.
+fn convex(k: &Corner, start: D2D_POINT_2F, u: (f32, f32), v: (f32, f32)) -> [D2D1_BEZIER_SEGMENT; 3] {
+    let at = |o: D2D_POINT_2F, du: f32, dv: f32| pt(o.x + du * u.0 + dv * v.0, o.y + du * u.1 + dv * v.1);
+    let e1 = at(start, k.a + k.b + k.c, k.d);
+    let q = at(e1, k.s, k.s);
+    let center = at(start, k.p - k.r, k.r);
+    let sweep = (90.0 * (1.0 - k.smoothing)).to_radians();
+    let reach = 4.0 / 3.0 * (sweep / 4.0).tan() * k.r;
+    // Clockwise tangent of the circle at a point.
+    let tangent = |e: D2D_POINT_2F| {
+        let (dx, dy) = (e.x - center.x, e.y - center.y);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+        (-dy / len, dx / len)
+    };
+    let (t1, t2) = (tangent(e1), tangent(q));
+    [
+        bezier(at(start, k.a, 0.0), at(start, k.a + k.b, 0.0), e1),
+        bezier(pt(e1.x + reach * t1.0, e1.y + reach * t1.1), pt(q.x - reach * t2.0, q.y - reach * t2.1), q),
+        bezier(at(q, k.d, k.c), at(q, k.d, k.b + k.c), at(q, k.d, k.a + k.b + k.c)),
+    ]
+}
+
+/// An ear (concave quarter joining the notch to the screen edge) padded to
+/// three cubics, so docked and floating outlines have the same segments.
+fn ear(c1: D2D_POINT_2F, c2: D2D_POINT_2F, to: D2D_POINT_2F) -> [D2D1_BEZIER_SEGMENT; 3] {
+    [bezier(c1, c2, to), bezier(to, to, to), bezier(to, to, to)]
+}
+
+const EAR_K: f32 = 0.42;
+
+fn outline(factory: &ID2D1Factory1, v: &Vals) -> windows::core::Result<ID2D1Geometry> {
+    let [cx, y0, w, h, top_r, bottom_r, ear_size, smoothing] = v.0;
+    let (w, h) = (w.max(1.0), h.max(1.0));
+    let x0 = cx - w / 2.0;
+    let half = w.min(h) / 2.0;
+    let br = corner(bottom_r, smoothing, half);
+    let docked = ear_size > 0.05 && top_r < ear_size;
+    let p = |x: f32, y: f32| pt(x0 + x, y0 + y);
+
+    // Start point, then: top edge end + top-right corner, right edge end +
+    // bottom-right, bottom edge end + bottom-left, left edge end + top-left.
+    let (start, top_right, top_left, tr_start, tl_start) = if docked {
+        let e = ear_size.min(h / 2.0);
+        let k = e * EAR_K;
+        (
+            p(-e, 0.0),
+            ear(p(w + k, 0.0), p(w, k), p(w, e)),
+            ear(p(0.0, k), p(-k, 0.0), p(-e, 0.0)),
+            p(w + e, 0.0),
+            p(0.0, e),
+        )
+    } else {
+        let tr = corner(top_r, smoothing, half);
+        (
+            p(tr.p, 0.0),
+            convex(&tr, p(w - tr.p, 0.0), (1.0, 0.0), (0.0, 1.0)),
+            convex(&tr, p(0.0, tr.p), (0.0, -1.0), (1.0, 0.0)),
+            p(w - tr.p, 0.0),
+            p(0.0, tr.p),
+        )
+    };
+    let geometry = unsafe { factory.CreatePathGeometry()? };
+    let sink = unsafe { geometry.Open()? };
+    unsafe {
+        sink.BeginFigure(start, D2D1_FIGURE_BEGIN_FILLED);
+        let side = |line_to: D2D_POINT_2F, curves: [D2D1_BEZIER_SEGMENT; 3]| {
+            sink.AddLine(line_to);
+            for c in curves {
+                sink.AddBezier(&c);
+            }
+        };
+        side(tr_start, top_right);
+        side(p(w, h - br.p), convex(&br, p(w, h - br.p), (0.0, 1.0), (-1.0, 0.0)));
+        side(p(br.p, h), convex(&br, p(br.p, h), (-1.0, 0.0), (0.0, -1.0)));
+        side(tl_start, top_left);
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+    }
+    geometry.cast()
+}
+
+/// Hands Direct2D geometry to the compositor.
+#[implement(IGeometrySource2D, IGeometrySource2DInterop)]
+struct Geometry(ID2D1Geometry);
+
+impl IGeometrySource2D_Impl for Geometry {}
+impl IGeometrySource2DInterop_Impl for Geometry {
+    fn GetGeometry(&self) -> windows::core::Result<ID2D1Geometry> {
+        Ok(self.0.clone())
+    }
+    fn TryGetGeometryUsingFactory(&self, _: Option<&ID2D1Factory>) -> windows::core::Result<ID2D1Geometry> {
+        Ok(self.0.clone())
+    }
+}
+
+// ---- Spring -----------------------------------------------------------------
+
+/// A damped spring from 0 to 1, the same model the compositor runs, so we
+/// know where an interrupted morph is and how fast it's moving.
+#[derive(Clone, Copy)]
+struct Spring {
+    omega: f32,
+    zeta: f32,
+    v0: f32,
+}
+
+impl Spring {
+    /// When it's within a hair of rest (capped, so a soft spring still ends).
+    fn settle(&self) -> f32 {
+        let mut t = 0.0;
+        while t < 1.5 {
+            t += 1.0 / 120.0;
+            let (p, dp) = self.at(t);
+            if (p - 1.0).abs() < 0.002 && dp.abs() < 0.02 {
+                break;
+            }
+        }
+        t
+    }
+
+    /// Progress and its rate at `t` seconds.
+    fn at(&self, t: f32) -> (f32, f32) {
+        let (w, z) = (self.omega, self.zeta);
+        // y = progress - 1, starting at -1 with velocity v0.
+        if z < 1.0 {
+            let wd = w * (1.0 - z * z).sqrt();
+            let (a, b) = (-1.0, (self.v0 - z * w) / wd);
+            let e = (-z * w * t).exp();
+            let (cos, sin) = ((wd * t).cos(), (wd * t).sin());
+            let y = e * (a * cos + b * sin);
+            let dy = e * ((-z * w * a + wd * b) * cos + (-z * w * b - wd * a) * sin);
+            (1.0 + y, dy)
+        } else {
+            let (a, b) = (-1.0, self.v0 - w);
+            let e = (-w * t).exp();
+            (1.0 + (a + b * t) * e, (b - w * (a + b * t)) * e)
+        }
+    }
+}
+
+// Keyframes sit at progress -1/3, 0, 1 and 4/3 (extrapolated), so the
+// spring's overshoot and undershoot show as a real bounce.
+const KEY_LOW: f32 = -1.0 / 3.0;
+const KEY_HIGH: f32 = 4.0 / 3.0;
+
+struct Morph {
+    from: Vals,
+    to: Vals,
+    started: Instant,
+    spring: Spring,
+}
+
+impl Morph {
+    fn now(&self) -> (Vals, (f32, f32)) {
+        let (p, dp) = self.spring.at(self.started.elapsed().as_secs_f32());
+        let (dw, dh) = Vals::size(&self.from, &self.to);
+        (Vals::lerp(&self.from, &self.to, p), (dw * dp, dh * dp))
+    }
+}
+
+// ---- The body -----------------------------------------------------------------
+
+pub struct Body {
+    compositor: Compositor,
+    factory: ID2D1Factory1,
+    root: ContainerVisual,
+    geometry: CompositionPathGeometry,
+    controller: AnimationController,
+    props: CompositionPropertySet,
+    glass: SpriteVisual,
+    fill: CompositionColorBrush,
+    rim: ShapeVisual,
+    stroke: CompositionSpriteShape,
+    morph: Option<Morph>,
+    last: Option<BodyTarget>,
+}
+
+impl Body {
+    /// Builds the visuals under `parent`; `glass_brush` is the blurred backdrop.
+    pub fn new(compositor: &Compositor, parent: &ContainerVisual, glass_brush: &CompositionBrush) -> windows::core::Result<Self> {
+        let factory: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        let root = compositor.CreateContainerVisual()?;
+        root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        parent.Children()?.InsertAtTop(&root)?;
+
+        let props = compositor.CreatePropertySet()?;
+        props.InsertScalar(&HSTRING::from("P"), 1.0)?;
+        let controller = compositor.CreateAnimationController()?;
+        controller.Pause()?;
+        let scrub = compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!(
+            "Clamp((body.P - ({KEY_LOW})) / ({KEY_HIGH} - ({KEY_LOW})), 0, 1)"
+        )))?;
+        scrub.SetReferenceParameter(&HSTRING::from("body"), &props)?;
+        controller.StartAnimation(&HSTRING::from("Progress"), &scrub)?;
+        let geometry = compositor.CreatePathGeometry()?;
+
+        let layer = |brush: &CompositionBrush| -> windows::core::Result<SpriteVisual> {
+            let v = compositor.CreateSpriteVisual()?;
+            v.SetBrush(brush)?;
+            v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+            v.SetClip(&compositor.CreateGeometricClipWithGeometry(&geometry)?)?;
+            root.Children()?.InsertAtTop(&v)?;
+            Ok(v)
+        };
+        let glass = layer(glass_brush)?;
+        let fill = compositor.CreateColorBrushWithColor(Color { A: 255, R: 0, G: 0, B: 0 })?;
+        layer(&fill.cast()?)?;
+
+        // Lit rim: light catches the top-left and bottom-right corners.
+        let gradient = compositor.CreateLinearGradientBrush()?;
+        gradient.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        gradient.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+        for (offset, alpha) in [(0.0, 230u8), (0.18, 77), (0.45, 26), (0.6, 26), (0.85, 115), (1.0, 180)] {
+            gradient.ColorStops()?.Append(&compositor.CreateColorGradientStopWithOffsetAndColor(offset, Color { A: alpha, R: 255, G: 255, B: 255 })?)?;
+        }
+        let rim = compositor.CreateShapeVisual()?;
+        rim.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        let stroke = compositor.CreateSpriteShapeWithGeometry(&geometry)?;
+        stroke.SetStrokeBrush(&gradient)?;
+        stroke.SetStrokeThickness(1.2)?;
+        rim.Shapes()?.Append(&stroke)?;
+        root.Children()?.InsertAtTop(&rim)?;
+
+        Ok(Body { compositor: compositor.clone(), factory, root, geometry, controller, props, glass, fill, rim, stroke, morph: None, last: None })
+    }
+
+    pub fn set_visible(&self, visible: bool) {
+        let _ = self.root.SetIsVisible(visible);
+    }
+
+    fn path(&self, v: &Vals) -> windows::core::Result<CompositionPath> {
+        let source: IGeometrySource2D = Geometry(outline(&self.factory, v)?).into();
+        CompositionPath::Create(&source)
+    }
+
+    /// Morph to `target` (or jump, when `instant`). `dpi` is the scale factor.
+    pub fn set(&mut self, target: &BodyTarget, dpi: f32, instant: bool) -> windows::core::Result<()> {
+        let to = Vals::of(target, dpi);
+        let style_changed = self.last.map_or(true, |l| l.glass != target.glass || l.tint != target.tint);
+        if style_changed {
+            let alpha = if target.glass { (target.tint.clamp(0.0, 1.0) * 255.0) as u8 } else { 255 };
+            let shade = if target.glass { (22, 22, 28) } else { (0, 0, 0) };
+            self.fill.SetColor(Color { A: alpha, R: shade.0, G: shade.1, B: shade.2 })?;
+            self.glass.SetIsVisible(target.glass)?;
+            self.rim.SetIsVisible(target.glass)?;
+            self.stroke.SetStrokeThickness(1.2 * dpi)?;
+        }
+        self.last = Some(*target);
+        if self.morph.as_ref().is_some_and(|m| m.to == to) && !instant {
+            return Ok(());
+        }
+
+        // Where the island is now, and how fast it's growing.
+        let (from, velocity) = match &self.morph {
+            Some(m) if !instant => m.now(),
+            _ => (to, (0.0, 0.0)),
+        };
+        let (dw, dh) = Vals::size(&from, &to);
+        let reach = dw * dw + dh * dh;
+        let v0 = if reach > 1.0 { (velocity.0 * dw + velocity.1 * dh) / reach } else { 0.0 };
+
+        let linear = self.compositor.CreateLinearEasingFunction()?;
+        let keys = self.compositor.CreatePathKeyFrameAnimation()?;
+        keys.SetDuration(TimeSpan { Duration: 10_000_000 })?;
+        let span = KEY_HIGH - KEY_LOW;
+        for p in [KEY_LOW, 0.0, 1.0, KEY_HIGH] {
+            keys.InsertKeyFrameWithEasingFunction((p - KEY_LOW) / span, &self.path(&Vals::lerp(&from, &to, p))?, &linear)?;
+        }
+        self.geometry.StartAnimationWithController(&HSTRING::from("Path"), &keys, &self.controller)?;
+
+        let omega = std::f32::consts::TAU / target.period.max(0.05) as f32;
+        let zeta = target.damping.clamp(0.05, 1.5) as f32;
+        if instant || reach <= 1.0 && from == to {
+            self.props.InsertScalar(&HSTRING::from("P"), 1.0)?;
+            self.morph = Some(Morph { from: to, to, started: Instant::now(), spring: Spring { omega, zeta, v0: 0.0 } });
+            return Ok(());
+        }
+        self.props.InsertScalar(&HSTRING::from("P"), 0.0)?;
+        // Windows' own spring follows a different model (and doesn't line up
+        // with the content's), so the exact curve is sampled here, one key per
+        // frame, and the compositor plays it back on its own.
+        let spring = Spring { omega, zeta, v0 };
+        let settle = spring.settle();
+        let keys = self.compositor.CreateScalarKeyFrameAnimation()?;
+        keys.SetDuration(TimeSpan { Duration: (settle * 10_000_000.0) as i64 })?;
+        let steps = (settle * 120.0).ceil().max(2.0) as usize;
+        for i in 1..=steps {
+            let t = settle * i as f32 / steps as f32;
+            let value = if i == steps { 1.0 } else { spring.at(t).0 };
+            keys.InsertKeyFrameWithEasingFunction(i as f32 / steps as f32, value, &linear)?;
+        }
+        self.props.StartAnimation(&HSTRING::from("P"), &keys)?;
+        self.morph = Some(Morph { from, to, started: Instant::now(), spring });
+        Ok(())
+    }
+}

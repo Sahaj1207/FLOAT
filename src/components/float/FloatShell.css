@@ -78,6 +78,18 @@
   filter: drop-shadow(0 16px 28px rgba(0, 0, 0, 0.5));
 }
 
+/* Liquid motion: Windows draws the body (liquid.rs); only content is drawn here. */
+.float-shell.native-body .island-fill,
+.float-shell.native-body .island-gloss,
+.float-shell.native-body .island-rim,
+.float-shell.native-body .island-edge {
+  display: none;
+}
+
+.float-shell.native-body .island-outline {
+  filter: none;
+}
+
 /* A soft album-art glow beneath the island while music plays. */
 .float-shell.accent-glow .island-outline {
   filter: drop-shadow(0 3px 9px color-mix(in srgb, var(--float-accent) 32%, transparent));

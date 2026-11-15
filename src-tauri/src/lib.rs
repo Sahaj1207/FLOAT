@@ -21,6 +21,7 @@ mod diag;
 mod downloads;
 mod focus;
 mod hotkeys;
+mod liquid;
 mod lyrics;
 mod media;
 mod micmute;
@@ -57,6 +58,9 @@ pub fn run() {
                 settingswin::open(app, None);
             } else if args.iter().any(|a| a == "--controls") {
                 tray::command_island(app, tray::IslandCommand::Controls);
+            } else if args.iter().any(|a| a == "--toggle") {
+                // Open or close, like the open shortcut.
+                tray::command_island(app, tray::IslandCommand::Toggle);
             } else {
                 tray::command_island(app, tray::IslandCommand::Open);
             }
@@ -72,6 +76,7 @@ pub fn run() {
             window::get_island_attached,
             backdrop::set_backdrop,
             backdrop::glass_supported,
+            backdrop::island_body,
             window::island_drag_started,
             autostart::get_autostart,
             autostart::set_autostart,

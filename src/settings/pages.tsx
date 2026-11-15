@@ -255,6 +255,11 @@ const AppearancePage: React.FC = () => {
           />
         </Row>
       </Group>
+      <Group title="Motion" foot="Preview. Windows itself animates the island's shape and glass, at your screen's refresh rate, so they stay smooth even when FLOAT is busy. Needs Windows 11.">
+        <Row id="liquid" label="Liquid motion">
+          <Switch label="Liquid motion" on={s.liquidMotion} onChange={(liquidMotion) => update({ liquidMotion })} />
+        </Row>
+      </Group>
       <Group title="Music">
         <Row id="waves" label="Music waves" desc="Glowing waves behind the player that move with the music">
           <Switch label="Music waves" on={s.musicWaves} onChange={(musicWaves) => update({ musicWaves })} />
@@ -739,7 +744,7 @@ export const SECTIONS: Section[][] = [
   [
     { id: "general", title: "General", blurb: "Startup, your data and backups.", Icon: Settings2, tile: ["#9a9aa1", "#6e6e75"], Page: GeneralPage, rows: [["autostart", "Open at login", "startup boot launch"], ["fullscreen", "Hide in full screen", "games"], ["downloads", "Downloads and Nearby Share"], ["export", "Back up everything", "export backup save data"], ["import", "Restore from a backup", "import restore"], ["backups", "Daily backups", "backup folder"], ["reset", "Reset all settings", "defaults"]] },
     { id: "island", title: "Island", blurb: "Its shape, size and motion.", Icon: IslandGlyph, tile: ["#3a3a3c", "#000000"], Page: IslandPage, rows: [["shape", "Shape", "notch pill"], ["idle", "When idle", "orb"], ["clock", "Show the time", "clock date"], ["width", "Activity width", "size"], ["orb", "Orb size"], ["animation", "Animation", "spring motion"]] },
-    { id: "appearance", title: "Appearance", blurb: "Black, glass and music waves.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"]] },
+    { id: "appearance", title: "Appearance", blurb: "Black, glass and music waves.", Icon: Palette, tile: ["#5e9bff", "#2a5cff"], Page: AppearancePage, rows: [["style", "Style", "glass black auto"], ["tint", "Glass tint", "transparency"], ["waves", "Music waves", "visualizer glow"], ["liquid", "Liquid motion", "spring animation smooth"]] },
   ],
   [
     { id: "mouse", title: "Mouse & Touch", blurb: "Hover, scroll, click and touch.", Icon: MousePointer2, tile: ["#4fb3ff", "#0a84ff"], Page: MousePage, rows: [["hover", "Open on hover"], ["delay", "Hover delay"], ["scroll", "Scroll for volume"], ["skip", "Swipe sideways to skip", "track"], ["middle", "Middle-click to play or pause"]] },

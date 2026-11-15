@@ -42,6 +42,7 @@ import {
   subscribeToIslandAttached,
   islandDragStarted,
   setBackdrop,
+  islandBody,
   PrivacyState,
   HitRect,
   getMultiSessionState,
@@ -1177,6 +1178,10 @@ const FloatShell: React.FC = () => {
   const glass = glassSupported && (settings.visualStyle === "glass" || (settings.visualStyle === "auto" && !(attached && !isOrb)));
   const glassRef = useRef(glass);
   glassRef.current = glass;
+  // Liquid motion: Windows draws and springs the body; the web view draws content.
+  const liquid = settings.liquidMotion && glassSupported;
+  const liquidRef = useRef(liquid);
+  liquidRef.current = liquid;
   // Floating pills and the orb are true capsules; everything else uses
   // continuous corners.
   const isCapsule = !docked && !isExpanded;
@@ -1204,7 +1209,7 @@ const FloatShell: React.FC = () => {
     });
     outlineRef.current?.querySelectorAll("path").forEach((path) => path.setAttribute("d", d));
     if (clipRef.current) clipRef.current.style.clipPath = `path("${d}")`;
-    if (glassRef.current) {
+    if (glassRef.current && !liquidRef.current) {
       const width = f.width * f.scale;
       setBackdrop({
         x: (WINDOW_WIDTH - width) / 2,
@@ -1238,9 +1243,51 @@ const FloatShell: React.FC = () => {
 
   // Glass switching on or off outside a morph (e.g. from Settings).
   useEffect(() => {
+    if (liquid) return;
     if (glass) drawFrame();
     else setBackdrop(null);
-  }, [glass, drawFrame]);
+  }, [glass, liquid, drawFrame]);
+
+  // Liquid motion: one message per change of shape; the compositor springs
+  // the body there with the same spring as the content (MORPH_SPRINGS).
+  const liquidShown = useRef(false);
+  const lastPressScale = useRef(1);
+  const pressScale = pressed && !isExpanded ? PRESS_SCALE[settings.animationIntensity] : 1;
+  useEffect(() => {
+    if (!liquid) {
+      if (liquidShown.current) {
+        liquidShown.current = false;
+        islandBody(null);
+        setBackdrop(null);
+        drawFrame();
+      }
+      return;
+    }
+    // A press (or its release) springs back faster than a change of shape.
+    const pressChanged = pressScale !== lastPressScale.current;
+    lastPressScale.current = pressScale;
+    const spring = pressChanged ? PRESS_SPRING : MORPH_SPRINGS[settings.animationIntensity];
+    const mass = "mass" in spring ? (spring.mass as number) : 1;
+    islandBody(
+      {
+        x: (WINDOW_WIDTH - islandWidth) / 2,
+        y: islandTop,
+        width: islandWidth,
+        height: islandHeight,
+        topRadius,
+        bottomRadius,
+        ear,
+        smoothing: isCapsule ? 0 : CORNER_SMOOTHING,
+        scale: pressScale,
+        glass,
+        tint: settings.transparency * 0.5,
+        period: (2 * Math.PI) / Math.sqrt(spring.stiffness / mass),
+        damping: spring.damping / (2 * Math.sqrt(spring.stiffness * mass)),
+      },
+      !liquidShown.current
+    );
+    liquidShown.current = true;
+  }, [liquid, islandWidth, islandHeight, islandTop, topRadius, bottomRadius, ear, isCapsule, pressScale, glass, settings.transparency, settings.animationIntensity]);
 
   const prevGeometryRef = useRef({ width: islandWidth, height: islandHeight });
   useEffect(() => {
@@ -1545,7 +1592,7 @@ const FloatShell: React.FC = () => {
   return (
     <motion.div
       ref={shellRef}
-      className={`float-shell ${accentGlow ? "accent-glow" : ""} ${docked ? "attached" : "floating"} ${glass ? "glass" : "solid"} ${isExpanded ? "expanded" : ""} ${isCapsule ? "capsule" : ""}`}
+      className={`float-shell ${liquid ? "native-body" : ""} ${accentGlow ? "accent-glow" : ""} ${docked ? "attached" : "floating"} ${glass ? "glass" : "solid"} ${isExpanded ? "expanded" : ""} ${isCapsule ? "capsule" : ""}`}
       onUpdate={syncFrame}
       style={accent ? ({ "--float-accent": accent } as React.CSSProperties) : undefined}
       animate={{
@@ -1555,7 +1602,7 @@ const FloatShell: React.FC = () => {
         "--island-top-r": topRadius,
         "--island-bottom-r": bottomRadius,
         "--island-ear": ear,
-        scale: pressed && !isExpanded ? PRESS_SCALE[settings.animationIntensity] : 1,
+        scale: pressScale,
       }}
       transition={{ ...MORPH_SPRINGS[settings.animationIntensity], scale: PRESS_SPRING }}
       onPointerDown={handlePointerDown}

@@ -11,6 +11,10 @@
 //!
 //! Nothing is captured: DWM does the blur on the GPU, so it costs no CPU and
 //! FLOAT still appears normally in screenshots and screen sharing.
+//!
+//! With liquid motion on (liquid.rs), this window instead covers the whole
+//! island window and draws the island's body itself, animated by the
+//! compositor; the web view then draws only the content.
 
 use serde::Deserialize;
 use std::cell::RefCell;
@@ -24,7 +28,7 @@ use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::System::WinRT::Graphics::Direct2D::{
     IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
 };
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -35,7 +39,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetWindowRect, PostMessageW, RegisterClassW,
     SetWindowPos, ShowWindow, TranslateMessage, MSG, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, SetLayeredWindowAttributes, LWA_ALPHA,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
@@ -59,6 +63,10 @@ static MAIN: AtomicIsize = AtomicIsize::new(0);
 static SHAPE: Mutex<Option<Shape>> = Mutex::new(None);
 /// False while the island itself is hidden (fullscreen app, tray toggle).
 static ISLAND_VISIBLE: AtomicBool = AtomicBool::new(true);
+/// Liquid motion: the body is drawn here (see liquid.rs).
+static BODY_MODE: AtomicBool = AtomicBool::new(false);
+/// The next body shape to morph to, and whether to jump there.
+static BODY: Mutex<Option<(crate::liquid::BodyTarget, bool)>> = Mutex::new(None);
 
 /// Posted to the backdrop window to re-apply SHAPE on its own thread, where
 /// the composition objects live.
@@ -69,6 +77,7 @@ struct Glass {
     _target: DesktopWindowTarget,
     visual: SpriteVisual,
     geometry: CompositionRoundedRectangleGeometry,
+    body: Option<crate::liquid::Body>,
 }
 
 thread_local! {
@@ -175,17 +184,42 @@ fn glass_brush(compositor: &Compositor) -> windows::core::Result<CompositionBrus
 fn create_glass(hwnd: HWND) -> windows::core::Result<Glass> {
     let compositor = Compositor::new()?;
     let target = unsafe { compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)? };
+    let root = compositor.CreateContainerVisual()?;
+    root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+    target.SetRoot(&root)?;
     let visual = compositor.CreateSpriteVisual()?;
     visual.SetBrush(&glass_brush(&compositor)?)?;
     let geometry = compositor.CreateRoundedRectangleGeometry()?;
     visual.SetClip(&compositor.CreateGeometricClipWithGeometry(&geometry)?)?;
-    target.SetRoot(&visual)?;
-    Ok(Glass { _target: target, visual, geometry })
+    root.Children()?.InsertAtTop(&visual)?;
+    let body = match crate::liquid::Body::new(&compositor, &root, &glass_brush(&compositor)?) {
+        Ok(body) => {
+            body.set_visible(false);
+            Some(body)
+        }
+        Err(e) => {
+            crate::elog!("[BACKDROP] liquid body unavailable: {}", e.message());
+            None
+        }
+    };
+    Ok(Glass { _target: target, visual, geometry, body })
 }
 
 /// Runs on the backdrop thread: place the window under the island and shape
 /// the blurred visual, or hide it.
 unsafe fn apply_on_thread(backdrop: HWND) {
+    if BODY_MODE.load(Ordering::Relaxed) {
+        apply_body(backdrop);
+        return;
+    }
+    GLASS.with(|glass| {
+        if let Some(glass) = glass.borrow().as_ref() {
+            let _ = glass.visual.SetIsVisible(true);
+            if let Some(body) = &glass.body {
+                body.set_visible(false);
+            }
+        }
+    });
     let main = HWND(MAIN.load(Ordering::Relaxed));
     let shape = *SHAPE.lock().unwrap();
     let Some(shape) = shape.filter(|_| ISLAND_VISIBLE.load(Ordering::Relaxed)) else {
@@ -224,6 +258,33 @@ unsafe fn apply_on_thread(backdrop: HWND) {
     });
     // Directly beneath the island window in z-order.
     SetWindowPos(backdrop, main, x, y, w as i32, h as i32, SWP_NOACTIVATE);
+    ShowWindow(backdrop, SW_SHOWNOACTIVATE);
+}
+
+/// Liquid motion: cover the island window and morph the body to its target.
+unsafe fn apply_body(backdrop: HWND) {
+    let main = HWND(MAIN.load(Ordering::Relaxed));
+    let mut rect = RECT::default();
+    if !ISLAND_VISIBLE.load(Ordering::Relaxed) || main.0 == 0 || !GetWindowRect(main, &mut rect).as_bool() {
+        ShowWindow(backdrop, SW_HIDE);
+        return;
+    }
+    let dpi = GetDpiForWindow(main) as f32 / 96.0;
+    let next = BODY.lock().unwrap().take();
+    GLASS.with(|glass| {
+        if let Some(glass) = glass.borrow_mut().as_mut() {
+            let _ = glass.visual.SetIsVisible(false);
+            if let Some(body) = glass.body.as_mut() {
+                body.set_visible(true);
+                if let Some((target, instant)) = next {
+                    if let Err(e) = body.set(&target, dpi, instant) {
+                        crate::elog!("[BACKDROP] liquid morph failed: {}", e.message());
+                    }
+                }
+            }
+        }
+    });
+    SetWindowPos(backdrop, main, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE);
     ShowWindow(backdrop, SW_SHOWNOACTIVATE);
 }
 
@@ -267,6 +328,18 @@ pub fn set_backdrop(shape: Option<Shape>) {
     apply();
 }
 
+/// Liquid motion: draw the island's body here and morph it to `target`
+/// (None = back to the web view drawing it). `instant` jumps without a spring.
+#[tauri::command]
+pub fn island_body(target: Option<crate::liquid::BodyTarget>, instant: bool) {
+    if !glass_supported() {
+        return;
+    }
+    BODY_MODE.store(target.is_some(), Ordering::Relaxed);
+    *BODY.lock().unwrap() = target.map(|t| (t, instant));
+    apply();
+}
+
 /// Real glass needs Windows 11.
 #[tauri::command]
 pub fn glass_supported() -> bool {
@@ -293,7 +366,9 @@ pub fn init(main_hwnd: isize) {
         };
         RegisterClassW(&class);
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
+            // Layered + transparent: clicks always pass through to whatever
+            // is underneath (the island window above handles its own).
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT,
             w!("FloatBackdrop"),
             w!(""),
             WS_POPUP,
@@ -309,6 +384,7 @@ pub fn init(main_hwnd: isize) {
         if hwnd.0 == 0 {
             return;
         }
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
         // Lets the host backdrop brush sample what is behind this window.
         let enable = BOOL::from(true);
         let _ = DwmSetWindowAttribute(

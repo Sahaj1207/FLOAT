@@ -9,6 +9,9 @@
 //! with no per-frame work in this process.
 //!
 //!   cargo run --release --example liquid_proto -- [--solid] [--seconds 12]
+//!
+//! `--standin` shows only the stand-in desktop, placed just beneath FLOAT's
+//! own island, so the real island can be recorded without the real screen.
 
 use std::time::Duration;
 use windows::core::{implement, w, ComInterface, GUID, HSTRING, PCWSTR};
@@ -317,8 +320,13 @@ fn toggle() {
             let spring = island.compositor.CreateSpringScalarAnimation().unwrap();
             let target: IReference<f32> = PropertyValue::CreateSingle(if island.open { 1.0 } else { 0.0 }).unwrap().cast().unwrap();
             spring.SetFinalValue(&target).unwrap();
-            spring.SetDampingRatio(0.72).unwrap();
-            spring.SetPeriod(TimeSpan { Duration: 4_200_000 }).unwrap(); // 0.42 s
+            // `--spring <period s> <damping>` for calibration runs.
+            let args: Vec<String> = std::env::args().collect();
+            let (period, damping) = args.iter().position(|a| a == "--spring").map_or((0.42, 0.72), |i| {
+                (args[i + 1].parse().unwrap_or(0.42), args[i + 2].parse().unwrap_or(0.72))
+            });
+            spring.SetDampingRatio(damping).unwrap();
+            spring.SetPeriod(TimeSpan { Duration: (period * 10_000_000.0) as i64 }).unwrap();
             island.props.StartAnimation(&HSTRING::from("P"), &spring).unwrap();
         }
     });
@@ -350,13 +358,38 @@ fn main() -> windows::core::Result<()> {
         let (w, h) = ((720.0 * scale) as i32, (300.0 * scale) as i32);
         let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
         let y = (40.0 * scale) as i32;
-        let window = |title: PCWSTR| CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, title, WS_POPUP, x, y, w, h, None, None, instance, None);
+        let window = |title: PCWSTR, extra: WINDOW_EX_STYLE| CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | extra, class, title, WS_POPUP, x, y, w, h, None, None, instance, None);
         let compositor = Compositor::new()?;
+        if args.iter().any(|a| a == "--standin") {
+            // Cover the island window's area at the top of the screen, just
+            // beneath FLOAT's windows in the topmost band.
+            let (sw, sh) = ((720.0 * scale) as i32, (400.0 * scale) as i32);
+            let sx = (GetSystemMetrics(SM_CXSCREEN) - sw) / 2;
+            let back = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT, class, w!("FLOAT stand-in desktop"), WS_POPUP, sx, 0, sw, sh, None, None, instance, None);
+            let _ = SetLayeredWindowAttributes(back, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+            let _scene = build_backdrop(&compositor, back, sw as f32, sh as f32, scale)?;
+            let below = FindWindowW(w!("FloatBackdrop"), None);
+            SetWindowPos(back, if below.0 != 0 { below } else { HWND_TOPMOST }, sx, 0, sw, sh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+            let mut msg = MSG::default();
+            while std::time::Instant::now() < deadline {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            return Ok(());
+        }
         // The stand-in desktop first, so the island's window sits on top of it.
-        let back = window(w!("FLOAT liquid prototype backdrop"));
+        let back = window(w!("FLOAT liquid prototype backdrop"), WINDOW_EX_STYLE(0));
         let _scene = build_backdrop(&compositor, back, w as f32, h as f32, scale)?;
         ShowWindow(back, SW_SHOWNOACTIVATE);
-        let hwnd = window(w!("FLOAT liquid prototype"));
+        let layered = std::env::args().any(|a| a == "--layered");
+        let hwnd = window(w!("FLOAT liquid prototype"), if layered { WS_EX_LAYERED | WS_EX_TRANSPARENT } else { WINDOW_EX_STYLE(0) });
+        if layered {
+            let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+        }
         let on = BOOL(1);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, std::mem::size_of::<BOOL>() as u32);
         let island = build(compositor, hwnd, scale, w as f32, solid)?;

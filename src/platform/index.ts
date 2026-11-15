@@ -69,6 +69,29 @@ export function setBackdrop(shape: BackdropShape | null): void {
   invoke("set_backdrop", { shape }).catch(() => {});
 }
 
+/** The island's body for liquid motion: where to morph to, in logical px
+ *  relative to the island window, with the spring to get there. */
+export interface BodyTarget {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  topRadius: number;
+  bottomRadius: number;
+  ear: number;
+  smoothing: number;
+  scale: number;
+  glass: boolean;
+  tint: number;
+  period: number;
+  damping: number;
+}
+
+/** Liquid motion: Windows draws and springs the island's body (null = the web view draws it). */
+export function islandBody(target: BodyTarget | null, instant = false): void {
+  invoke("island_body", { target, instant }).catch(() => {});
+}
+
 /** Whether the island is docked to the top edge (notch) or floating (pill). */
 export async function getIslandAttached(): Promise<boolean> {
   try {
