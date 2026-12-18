@@ -64,9 +64,50 @@ export async function isGlassSupported(): Promise<boolean> {
   }
 }
 
+/** False while Windows has its effects off (Battery Saver, Transparency
+ *  effects): the blur would come out black, so the island stays solid. */
+export async function glassEffectsEnabled(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("glass_effects_enabled");
+  } catch {
+    return true;
+  }
+}
+
+export async function subscribeToGlassEffects(callback: (enabled: boolean) => void): Promise<UnlistenFn> {
+  return await listen<boolean>("glass-effects", (event) => callback(event.payload));
+}
+
 /** Position the native blur backdrop under the island (null = no glass). */
 export function setBackdrop(shape: BackdropShape | null): void {
   invoke("set_backdrop", { shape }).catch(() => {});
+}
+
+/** The island's body for liquid motion: where to morph to, in logical px
+ *  relative to the island window, with the spring to get there. */
+export interface BodyTarget {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  topRadius: number;
+  bottomRadius: number;
+  ear: number;
+  smoothing: number;
+  scale: number;
+  glass: boolean;
+  tint: number;
+  period: number;
+  damping: number;
+  /** Drop shadow: RGBA 0-255 (alpha 0 = none), blur and downward offset. */
+  shadow: [number, number, number, number];
+  shadowBlur: number;
+  shadowY: number;
+}
+
+/** Liquid motion: Windows draws and springs the island's body (null = the web view draws it). */
+export function islandBody(target: BodyTarget | null, instant = false): void {
+  invoke("island_body", { target, instant }).catch(() => {});
 }
 
 /** Whether the island is docked to the top edge (notch) or floating (pill). */

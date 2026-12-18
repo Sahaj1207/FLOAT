@@ -269,6 +269,7 @@ pub fn init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // HWND as a plain integer so the monitor thread can own it.
     let hwnd = window.hwnd()?.0 as isize;
     crate::backdrop::init(hwnd);
+    crate::backdrop::watch_effects(app.handle().clone());
     std::thread::Builder::new()
         .name("island-monitor".into())
         .spawn(move || monitor_loop(handle, hwnd))?;

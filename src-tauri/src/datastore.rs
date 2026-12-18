@@ -43,7 +43,13 @@ fn file(app: &AppHandle, key: &str) -> Result<PathBuf, String> {
 
 /// Read a JSON file, falling back to its .bak if it's damaged.
 fn read_valid(path: &Path) -> Option<String> {
-    let ok = |p: &Path| fs::read_to_string(p).ok().filter(|s| serde_json::from_str::<Value>(s).is_ok());
+    // Notepad and PowerShell can save with a byte order mark; JSON doesn't allow one.
+    let ok = |p: &Path| {
+        fs::read_to_string(p)
+            .ok()
+            .map(|s| s.trim_start_matches('\u{feff}').to_string())
+            .filter(|s| serde_json::from_str::<Value>(s).is_ok())
+    };
     ok(path).or_else(|| ok(&path.with_extension("json.bak")))
 }
 
@@ -204,6 +210,16 @@ mod tests {
         fs::write(&path, "{ half written").unwrap();
         assert_eq!(read_valid(&path).unwrap(), r#"[{"id":"a"}]"#);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_files_saved_with_a_byte_order_mark() {
+        let dir = std::env::temp_dir().join(format!("float-bom-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        fs::write(&path, "\u{feff}{\"a\":1}").unwrap();
+        assert_eq!(read_valid(&path).as_deref(), Some("{\"a\":1}"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
