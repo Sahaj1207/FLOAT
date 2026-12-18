@@ -4,6 +4,7 @@ import { VolumeActivity } from "../../activities/types";
 import { toggleMute } from "../../platform";
 import { Volume1, Volume2, VolumeX } from "lucide-react";
 import "./VolumeHud.css";
+import { SPRING } from "../../motion/springs";
 
 interface VolumeHudProps {
   activity: VolumeActivity;
@@ -35,7 +36,7 @@ export const VolumeHud: React.FC<VolumeHudProps> = ({ activity, onChange }) => {
           className="volume-hud-fill"
           initial={false}
           animate={{ width: `${shown}%` }}
-          transition={{ type: "spring", stiffness: 500, damping: 40 }}
+          transition={SPRING.quick}
         />
       </div>
       <span className="volume-hud-value">{muted ? "Muted" : percent}</span>

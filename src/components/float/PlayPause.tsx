@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { mediaPlayPause } from "../../platform";
 import { MediaSession } from "../../platform/media";
+import { SPRING } from "../../motion/springs";
 
 // Both shapes are two four-point polygons, so the icon morphs point to point:
 // the pause bars slide together into the two halves of the play triangle.
 const PAUSE = ["M6 5 L10 5 L10 19 L6 19 Z", "M14 5 L18 5 L18 19 L14 19 Z"];
 const PLAY = ["M8 5 L13.5 8.5 L13.5 15.5 L8 19 Z", "M13.5 8.5 L19 12 L19 12 L13.5 15.5 Z"];
 
-const MORPH = { type: "spring" as const, stiffness: 520, damping: 34, mass: 0.7 };
+const MORPH = SPRING.tap;
 
 /** Play / pause glyph that morphs between the two states. */
 export const PlayPauseIcon: React.FC<{ playing: boolean; className?: string }> = ({ playing, className }) => (

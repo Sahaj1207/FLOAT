@@ -64,6 +64,7 @@ import { shelf } from "./Shelf";
 import { islandPath } from "../../island/shape";
 import { shouldShowWelcome } from "./Welcome";
 import "./FloatShell.css";
+import { SPRING } from "../../motion/springs";
 
 export type IslandVisualMode = "orb" | "compact" | "compactPreview" | "expanded";
 
@@ -127,17 +128,17 @@ const IDLE_TO_ORB_DELAY_MS = 3000;
 const HOVER_OPEN_MS = { short: 140, normal: 280, long: 550 };
 const HOVER_CLOSE_MS = 320;
 
-// Morph spring per Animation Intensity. Damping ratios ~1.0 / 0.78 / 0.62:
-// subtle never overshoots, balanced settles with a slight Dynamic Island
-// bounce, expressive is playful.
+// Morph spring per Animation Intensity, Apple's presets: subtle is `.smooth`
+// (never overshoots), balanced `.snappy` (the Dynamic Island's slight
+// bounce), expressive `.bouncy`.
 const MORPH_SPRINGS = {
-  subtle: { type: "spring" as const, stiffness: 420, damping: 40, mass: 0.85 },
-  balanced: { type: "spring" as const, stiffness: 380, damping: 28, mass: 0.85 },
-  expressive: { type: "spring" as const, stiffness: 340, damping: 21, mass: 0.85 },
+  subtle: SPRING.smooth,
+  balanced: SPRING.snappy,
+  expressive: SPRING.bouncy,
 };
 // How far the island squishes while pressed.
 const PRESS_SCALE = { subtle: 0.985, balanced: 0.97, expressive: 0.955 };
-const PRESS_SPRING = { type: "spring" as const, stiffness: 600, damping: 30 };
+const PRESS_SPRING = SPRING.press;
 
 const getRestingDestination = (cfg: FloatSettings): "orb" | "compact" => {
   if (cfg.idleBehavior === "alwaysOrb") return "orb";

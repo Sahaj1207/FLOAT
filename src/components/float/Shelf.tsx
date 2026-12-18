@@ -12,6 +12,7 @@ import {
 } from "../../platform";
 import { Inbox, Search, X } from "lucide-react";
 import "./Shelf.css";
+import { SPRING } from "../../motion/springs";
 
 /* ---- Shared shelf store (the notch adds; the Shelf tab shows) ---------------- */
 
@@ -87,7 +88,7 @@ const ShelfTile: React.FC<{ item: ShelfItem }> = ({ item }) => {
       initial={{ opacity: 0, scale: 0.85 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.85 }}
-      transition={{ type: "spring", stiffness: 500, damping: 34 }}
+      transition={SPRING.quick}
       className="shelf-tile"
       title={item.path}
       data-no-drag="true"

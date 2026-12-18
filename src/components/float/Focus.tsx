@@ -16,6 +16,7 @@ import { formatTimer } from "../../activities/timerStore";
 import { taskList, useTasks } from "../../activities/tasksStore";
 import { openSettingsPage } from "../../platform";
 import "./Focus.css";
+import { SPRING } from "../../motion/springs";
 
 const LENGTHS = [25, 50] as const;
 const CUSTOM_KEY = "float_focus_custom_v1";
@@ -286,7 +287,7 @@ const FocusSetup: React.FC = () => {
               initial={{ opacity: 0, width: 0 }}
               animate={{ opacity: 1, width: "auto" }}
               exit={{ opacity: 0, width: 0 }}
-              transition={{ type: "spring", stiffness: 500, damping: 40 }}
+              transition={SPRING.quick}
             >
               <input
                 inputMode="numeric"

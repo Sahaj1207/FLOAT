@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { NotificationItem } from "../../platform";
 import { AppIcon } from "./AppIcon";
 import "./FloatNotificationsView.css";
+import { SPRING } from "../../motion/springs";
 
 interface FloatNotificationsViewProps {
   notifications: NotificationItem[];
@@ -57,7 +58,7 @@ export const FloatNotificationsView: React.FC<FloatNotificationsViewProps> = ({
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, x: -20, height: 0, marginBottom: 0, paddingTop: 0, paddingBottom: 0 }}
-              transition={{ type: "spring", stiffness: 460, damping: 36 }}
+              transition={SPRING.quick}
               className="notif-row"
             >
               <AppIcon appId={item.appId} appName={item.appName} size={28} />

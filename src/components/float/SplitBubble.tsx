@@ -7,6 +7,7 @@ import { TimerIcon } from "./Timer";
 import { FocusRing } from "./Focus";
 import { CalendarClock } from "lucide-react";
 import "./SplitBubble.css";
+import { SPRING } from "../../motion/springs";
 
 interface SplitBubbleProps {
   activity: Activity;
@@ -27,7 +28,7 @@ export const SplitBubble: React.FC<SplitBubbleProps> = ({ activity, size, gap, d
       initial={{ x: -(size + gap), scale: 0.4, opacity: 0, originY: 0 }}
       animate={{ x: 0, scale: 1, opacity: 1 }}
       exit={{ x: -(size + gap), scale: 0.4, opacity: 0 }}
-      transition={{ type: "spring", stiffness: 420, damping: 30, mass: 0.8 }}
+      transition={SPRING.quick}
       onClick={(e) => {
         e.stopPropagation();
         onClick();

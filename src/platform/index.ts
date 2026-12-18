@@ -160,6 +160,34 @@ export async function searchEverything(
   }
 }
 
+/** Files whose contents match, from the Windows Search index (slower; ask separately). */
+export async function searchContents(query: string, limit: number): Promise<SearchResult[]> {
+  try {
+    return await invoke<SearchResult[]>("search_content", { query, limit });
+  } catch {
+    return [];
+  }
+}
+
+export interface SearchPreview {
+  /** Base64 PNG thumbnail, or a large icon. */
+  image: string | null;
+  /** The start of a text file. */
+  text: string | null;
+  size: number | null;
+  modified: number | null;
+  items: number | null;
+}
+
+/** What Quick Look shows for a file or folder result. */
+export async function getSearchPreview(path: string): Promise<SearchPreview | null> {
+  try {
+    return await invoke<SearchPreview | null>("search_preview", { path });
+  } catch {
+    return null;
+  }
+}
+
 /** False until the first index build has finished. */
 export async function isSearchReady(): Promise<boolean> {
   try {

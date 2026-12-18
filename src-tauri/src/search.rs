@@ -2,8 +2,9 @@
 //! and Settings pages. Everything is indexed locally in memory; nothing is
 //! sent anywhere.
 //!
-//! Apps come from `Get-StartApps` (Win32 and packaged apps, with the AUMIDs
-//! `appicon.rs` renders icons for). Files come from a shallow walk of the
+//! Apps come straight from the shell's Apps folder (Win32 and packaged apps,
+//! with the AUMIDs `appicon.rs` renders icons for), the same list
+//! `Get-StartApps` reads, without starting PowerShell. Files come from a shallow walk of the
 //! known user folders. The index rebuilds in the background when stale.
 
 use base64::engine::general_purpose::STANDARD;
@@ -17,10 +18,12 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::{GUID, HSTRING};
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SHGetKnownFolderPath, FOLDERID_Desktop,
-    FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos,
-    KF_FLAG_DEFAULT,
+    IEnumShellItems, IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SHGetKnownFolderItem,
+    SHGetKnownFolderPath, BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_Desktop, FOLDERID_Documents,
+    FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos, KF_FLAG_DEFAULT, SIGDN,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -114,7 +117,43 @@ struct StartApp {
     app_id: String,
 }
 
-fn start_apps() -> Vec<Entry> {
+fn display_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
+    unsafe {
+        let raw = item.GetDisplayName(kind).ok()?;
+        let text = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        text
+    }
+}
+
+/// (name, AUMID) for every app in the shell's Apps folder.
+fn apps_folder() -> Vec<(String, String)> {
+    crate::appicon::com_init_sta();
+    let mut apps = Vec::new();
+    unsafe {
+        let Ok(folder) = SHGetKnownFolderItem::<_, IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, HANDLE::default()) else {
+            return apps;
+        };
+        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return apps };
+        loop {
+            let mut batch: [Option<IShellItem>; 64] = std::array::from_fn(|_| None);
+            let mut fetched = 0u32;
+            let _ = items.Next(&mut batch, Some(&mut fetched));
+            if fetched == 0 {
+                break;
+            }
+            for item in batch.iter().take(fetched as usize).flatten() {
+                if let (Some(name), Some(id)) = (display_name(item, SIGDN_NORMALDISPLAY), display_name(item, SIGDN_PARENTRELATIVEPARSING)) {
+                    apps.push((name, id));
+                }
+            }
+        }
+    }
+    apps
+}
+
+/// The old route, kept for the rare PC where the Apps folder can't be read.
+fn powershell_apps() -> Vec<(String, String)> {
     let output = std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", "Get-StartApps | ConvertTo-Json -Compress"])
         .creation_flags(CREATE_NO_WINDOW)
@@ -128,18 +167,26 @@ fn start_apps() -> Vec<Entry> {
     } else {
         serde_json::from_str::<StartApp>(text).map(|a| vec![a]).unwrap_or_default()
     };
+    apps.into_iter().map(|a| (a.name, a.app_id)).collect()
+}
+
+fn start_apps() -> Vec<Entry> {
+    let mut apps = apps_folder();
+    if apps.is_empty() {
+        apps = powershell_apps();
+    }
     let mut seen = HashSet::new();
     apps.into_iter()
-        .filter(|a| {
-            let lower = a.name.to_lowercase();
+        .filter(|(name, _)| {
+            let lower = name.to_lowercase();
             !lower.starts_with("uninstall") && !lower.contains("readme") && seen.insert(lower)
         })
-        .map(|a| Entry {
+        .map(|(name, app_id)| Entry {
             kind: Kind::App,
-            lower: a.name.to_lowercase(),
-            name: a.name,
+            lower: name.to_lowercase(),
+            name,
             keywords: String::new(),
-            target: a.app_id,
+            target: app_id,
             modified: None,
         })
         .collect()
@@ -338,7 +385,102 @@ pub fn search_ready() -> bool {
 }
 
 fn indexed(target: &str) -> Option<Kind> {
-    index().lock().ok()?.entries.iter().find(|e| e.target == target).map(|e| e.kind)
+    if let Some(kind) = index().lock().ok()?.entries.iter().find(|e| e.target == target).map(|e| e.kind) {
+        return Some(kind);
+    }
+    content_hits().lock().ok()?.get(target).copied()
+}
+
+// --- Inside files: the Windows Search index ---------------------------------------
+
+/// Paths the Windows Search index returned, so they can be opened and previewed
+/// like any other result. Kept small: only recent hits.
+fn content_hits() -> &'static Mutex<HashMap<String, Kind>> {
+    static HITS: OnceLock<Mutex<HashMap<String, Kind>>> = OnceLock::new();
+    HITS.get_or_init(Default::default)
+}
+
+/// Ask the Windows Search index for files under the user's profile whose name,
+/// properties or text match `query`. Only the index is used, so this never
+/// walks the disk; with indexing off it simply finds nothing.
+fn query_index(query: &str, limit: u32) -> windows::core::Result<Vec<(Kind, String, String)>> {
+    use windows::Storage::Search::{FolderDepth, IndexerOption, QueryOptions, SortEntry};
+    use windows::Storage::{StorageFolder, StorageItemTypes};
+    let home = std::env::var("USERPROFILE").map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
+    let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(home))?.get()?;
+    let options = QueryOptions::new()?;
+    options.SetFolderDepth(FolderDepth::Deep)?;
+    options.SetIndexerOption(IndexerOption::OnlyUseIndexer)?;
+    // Quoted, so the words are matched as text rather than read as AQS syntax.
+    options.SetUserSearchFilter(&HSTRING::from(format!("\"{}\"", query.replace('"', " "))))?;
+    // Like Spotlight, what you touched recently first.
+    let order = options.SortOrder()?;
+    order.Clear()?;
+    order.Append(&SortEntry { PropertyName: HSTRING::from("System.DateModified"), AscendingOrder: false })?;
+    // Ask for extra: code and library folders are dropped below.
+    let items = folder.CreateItemQueryWithOptions(&options)?.GetItemsAsync(0, limit * 4)?.get()?;
+    let mut out = Vec::new();
+    for item in items {
+        if out.len() >= limit as usize {
+            break;
+        }
+        let path = item.Path()?.to_string();
+        if !worth_showing(&path) {
+            continue;
+        }
+        let kind = if item.IsOfType(StorageItemTypes::Folder)? { Kind::Folder } else { Kind::File };
+        out.push((kind, item.Name()?.to_string(), path));
+    }
+    Ok(out)
+}
+
+/// Leave out app data, the Recycle Bin, hidden files and code or library
+/// folders (node_modules, site-packages, ...): nobody looks for those by content.
+fn worth_showing(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    !lower.split('\\').any(|part| {
+        part.starts_with('.')
+            || part.starts_with('~')
+            || SKIP_DIRS.contains(&part)
+            || matches!(part, "site-packages" | "lib" | "include" | "packages" | "vendor" | "third_party")
+    })
+}
+
+/// Files whose contents match, from the Windows Search index. Slower than
+/// `search`, so the UI asks for these separately and adds them when they come.
+#[tauri::command]
+pub async fn search_content(query: String, limit: usize) -> Vec<SearchResult> {
+    let query = query.trim().to_string();
+    if query.chars().count() < 3 {
+        return Vec::new();
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    // Its own MTA thread: the WinRT storage calls block on their results.
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let started = Instant::now();
+        let found = query_index(&query, limit.min(20) as u32);
+        dlog!("[SEARCH] index query took {:?}: {:?}", started.elapsed(), found.as_ref().map(|f| f.len()));
+        let _ = tx.send(found.unwrap_or_default());
+    });
+    let Ok(found) = rx.await else { return Vec::new() };
+    if let Ok(mut hits) = content_hits().lock() {
+        if hits.len() > 500 {
+            hits.clear();
+        }
+        for (kind, _, path) in &found {
+            hits.insert(path.clone(), *kind);
+        }
+    }
+    found
+        .into_iter()
+        .map(|(kind, name, path)| {
+            let entry = Entry { kind, lower: String::new(), name, keywords: String::new(), target: path, modified: None };
+            SearchResult { kind, detail: detail(&entry), name: entry.name, target: entry.target }
+        })
+        .collect()
 }
 
 /// Open a result (only things in the index), or reveal a file in Explorer.
@@ -395,6 +537,65 @@ pub async fn search_icon(path: String) -> Option<String> {
     icon
 }
 
+// --- Quick Look ----------------------------------------------------------------------
+
+const PREVIEW_SIZE: i32 = 720;
+const PREVIEW_TEXT_BYTES: usize = 6_000;
+const TEXT_EXTENSIONS: [&str; 30] = [
+    "txt", "md", "markdown", "log", "csv", "tsv", "json", "jsonc", "xml", "yaml", "yml", "toml", "ini", "cfg",
+    "rs", "ts", "tsx", "js", "jsx", "py", "html", "css", "c", "h", "cpp", "cs", "java", "go", "sh", "ps1",
+];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    /// Base64 PNG: the shell's thumbnail (photos, videos, PDFs, documents) or a large icon.
+    image: Option<String>,
+    /// The start of a text file.
+    text: Option<String>,
+    size: Option<u64>,
+    /// Milliseconds since 1970.
+    modified: Option<u64>,
+    items: Option<usize>,
+}
+
+/// What Quick Look shows for a file or folder result.
+#[tauri::command]
+pub async fn search_preview(path: String) -> Option<Preview> {
+    if !matches!(indexed(&path), Some(Kind::File | Kind::Folder)) {
+        return None;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = Path::new(&path);
+        let meta = std::fs::metadata(p).ok()?;
+        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let text = (meta.is_file() && TEXT_EXTENSIONS.contains(&ext.as_str())).then(|| {
+            use std::io::Read;
+            let mut buf = vec![0u8; PREVIEW_TEXT_BYTES];
+            let n = std::fs::File::open(p).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
+            buf.truncate(n);
+            String::from_utf8_lossy(&buf).trim_start_matches('\u{feff}').to_string()
+        });
+        let image = if text.is_some() {
+            None
+        } else {
+            crate::appicon::com_init_sta();
+            let factory: Option<IShellItemImageFactory> = unsafe { SHCreateItemFromParsingName(&HSTRING::from(path.as_str()), None).ok() };
+            factory.and_then(|f| crate::appicon::render_shell_image(&f, PREVIEW_SIZE, false)).map(|png| STANDARD.encode(png))
+        };
+        Some(Preview {
+            image,
+            text,
+            size: meta.is_file().then(|| meta.len()),
+            modified: meta.modified().ok().and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64),
+            items: meta.is_dir().then(|| std::fs::read_dir(p).map(|r| r.count()).unwrap_or(0)),
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 pub fn init() {
     // Build once shortly after launch, off the startup path.
     std::thread::spawn(|| {
@@ -420,6 +621,34 @@ mod tests {
     #[test]
     fn finds_start_apps() {
         let apps = start_apps();
-        assert!(!apps.is_empty(), "Get-StartApps returned nothing");
+        assert!(!apps.is_empty(), "no apps found");
+    }
+
+    #[test]
+    fn queries_the_search_index() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let started = Instant::now();
+        assert!(!worth_showing(r"C:\Users\a\venv\Lib\site-packages\numpy\a.h"));
+        assert!(!worth_showing(r"C:\Users\a\AppData\Local\x.txt"));
+        assert!(worth_showing(r"C:\Users\a\Documents\Report.docx"));
+        let found = query_index("the", 10);
+        println!("index: {:?} in {:?}", found.as_ref().map(|f| f.iter().map(|x| x.1.clone()).collect::<Vec<_>>()), started.elapsed());
+        assert!(found.is_ok());
+    }
+
+    /// The native list should match what Get-StartApps reports.
+    #[test]
+    fn apps_folder_matches_get_start_apps() {
+        let started = Instant::now();
+        let native: HashSet<String> = apps_folder().into_iter().map(|(_, id)| id).collect();
+        let native_time = started.elapsed();
+        let started = Instant::now();
+        let shell: HashSet<String> = powershell_apps().into_iter().map(|(_, id)| id).collect();
+        let shell_time = started.elapsed();
+        println!("native: {} apps in {:?}; Get-StartApps: {} apps in {:?}", native.len(), native_time, shell.len(), shell_time);
+        let missing: Vec<_> = shell.difference(&native).collect();
+        assert!(missing.is_empty(), "missing from the native list: {missing:?}");
     }
 }

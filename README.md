@@ -12,7 +12,7 @@ The time (and date) on the idle island, and FLOAT's own icon. Plus, from 3.0: a 
 
 ## ✨ Features
 
-- **Search in the Island**: Find apps, Settings pages, files and folders, and get instant sums and unit conversions. Open it with the search icon, Alt+Space (when free), or just start typing in the open panel. Everything is searched locally.
+- **Search in the Island**: Find apps, Settings pages, files and folders, documents by the words inside them (from the Windows Search index), and get instant sums and unit conversions. Press Ctrl+Y on a file for a Quick Look preview. Open it with the search icon, Alt+Space (when free), or just start typing in the open panel. Everything is searched locally.
 - **Dynamic Island or Notch**: By default a black pill just below the top edge, like the new MacBook Pro; or, in Settings, a notch flush with the top edge. It grows to fit whatever is live: music, notifications, downloads, calls.
 - **Optional Orb Mode**: Prefer a floating circle? Set Idle Behavior to Orb and the island shrinks to a 48×48 orb after ~3 seconds untouched.
 - **Interactive Awakening**: Hovering over or interacting with the Orb smoothly restores the active compact pill.
@@ -229,43 +229,30 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-msix.ps1
 
 ```text
 FLOAT/
-├── .vscode/                # Recommended workspace extensions
-├── assets/
-│   └── screenshots/        # Official FLOAT screenshots
-│       ├── float-media.png
-│       ├── float-notification.png
-│       ├── float-notifications.png
-│       ├── float-orb.png
-│       ├── float-pill.png
-│       └── float-settings.png
-├── docs/                   # Full documentation
-│   ├── USER_GUIDE.md       # Complete end-user manual
-│   └── DEVELOPMENT.md      # Architecture, IPC, and packaging guide
-├── scripts/                # Build and packaging automation
-│   └── package-msix.ps1    # Automated MSIX packager with dynamic SDK discovery
-├── src/                    # React 19 Frontend
-│   ├── components/float/   # FloatPill, FloatOrb, FloatSurface, Notifications, Settings
-│   ├── platform/           # Tauri IPC bindings (media, notifications, focus)
-│   ├── services/           # Settings persistence and theme application
-│   ├── App.tsx
-│   ├── index.css
-│   └── main.tsx
-├── src-tauri/              # Rust Backend
-│   ├── icons/              # Application icons for Windows AppX
-│   ├── src/
-│   │   ├── focus.rs        # Windows Focus Assist / Quiet Hours detection
-│   │   ├── lib.rs          # Window sync, commands, and event registration
-│   │   ├── main.rs         # Application entry point
-│   │   ├── media.rs        # Windows GSMTC media session monitoring & controls
-│   │   └── notifications.rs # Windows UserNotificationListener event listener
-│   ├── Cargo.toml
-│   └── tauri.conf.json
-├── .gitignore
-├── CONTRIBUTING.md         # Guidelines for contributors
-├── LICENSE                 # MIT License
-├── package.json
-├── tsconfig.json
-└── vite.config.ts
+├── assets/                 # Brand icon and README screenshots
+├── docs/                   # INSTALL, USER_GUIDE and DEVELOPMENT guides
+├── promo/                  # The launch film (HTML, voice, render scripts)
+├── scripts/                # package-msix.ps1: build, sign and pack the MSIX
+├── src/                    # React 19 front end
+│   ├── activities/         # Tasks, notes, snippets, focus and timer stores
+│   ├── components/float/   # The island, its panel views, Search, Quick Look
+│   ├── components/textgrab # Copy Text from Anything overlay
+│   ├── island/             # Island geometry
+│   ├── motion/             # Apple-style springs (duration + bounce)
+│   ├── platform/           # Typed bindings to the Rust commands
+│   ├── search/             # Quick answers: sums and unit conversions
+│   ├── services/           # Settings persistence and theming
+│   └── settings/           # The Settings window
+└── src-tauri/              # Rust back end (Tauri 2)
+    └── src/
+        ├── lib.rs          # Setup, command registration, events
+        ├── window.rs       # The click-through island window
+        ├── backdrop.rs     # Native glass (Windows compositor)
+        ├── media.rs        # Now Playing via GSMTC; visualizer.rs: WASAPI loopback
+        ├── notifications.rs# Windows notification listener
+        ├── search.rs       # Apps, files, Settings; Windows Search index; Quick Look
+        └── ...             # clipboard, shelf, hotkeys, volume, brightness,
+                            # connectivity, calendar, weather, updater, and more
 ```
 
 ---

@@ -107,6 +107,8 @@ pub fn run() {
             search::search_ready,
             search::search_open,
             search::search_icon,
+            search::search_content,
+            search::search_preview,
             downloads::set_download_alerts,
             downloads::open_download,
             updater::check_for_update,

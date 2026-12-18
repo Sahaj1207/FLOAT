@@ -5,6 +5,7 @@ import { focus } from "../../activities/focusStore";
 import { taskList, useTasks } from "../../activities/tasksStore";
 import { NotesView } from "./NotesView";
 import "./TasksView.css";
+import { SPRING } from "../../motion/springs";
 
 export type TasksMode = "tasks" | "notes";
 const MODE_KEY = "float_tasks_mode_v1";
@@ -110,7 +111,7 @@ export const TasksView: React.FC<{ mode?: TasksMode; noteId?: string | null }> =
               initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, x: -16 }}
-              transition={{ type: "spring", stiffness: 520, damping: 38 }}
+              transition={SPRING.quick}
               className={`task-row ${task.done ? "done" : ""}`}
             >
               <button

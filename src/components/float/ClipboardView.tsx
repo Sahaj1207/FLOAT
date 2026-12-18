@@ -13,6 +13,7 @@ import { snippetList, useSnippets } from "../../activities/snippetsStore";
 import { Pin } from "lucide-react";
 import { getPasteHotkey } from "../../platform";
 import "./ClipboardView.css";
+import { SPRING } from "../../motion/springs";
 
 function timeAgo(at: number): string {
   const s = Math.max(0, Math.round((Date.now() - at) / 1000));
@@ -89,7 +90,7 @@ export const ClipboardView: React.FC<{ header?: React.ReactNode }> = ({ header }
                 initial={{ opacity: 0, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.96 }}
-                transition={{ type: "spring", stiffness: 500, damping: 36 }}
+                transition={SPRING.quick}
                 className={`clip-item pinned ${copiedId === -snippet.createdAt ? "copied" : ""}`}
                 role="button"
                 tabIndex={0}
@@ -123,7 +124,7 @@ export const ClipboardView: React.FC<{ header?: React.ReactNode }> = ({ header }
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, x: -20 }}
-                transition={{ type: "spring", stiffness: 500, damping: 36 }}
+                transition={SPRING.quick}
                 className={`clip-item ${copiedId === entry.id ? "copied" : ""}`}
                 role="button"
                 tabIndex={0}

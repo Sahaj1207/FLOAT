@@ -4,6 +4,7 @@ import {
   CircleCheck,
   Clipboard,
   CornerDownLeft,
+  Eye,
   Globe,
   Inbox,
   Lock,
@@ -38,9 +39,12 @@ import {
   SystemCommand,
   textgrabStart,
   getSearchIcon,
+  getSearchPreview,
   isSearchReady,
   openSearchResult,
+  searchContents,
   searchEverything,
+  SearchPreview,
   SearchKind,
   SearchResult,
 } from "../../platform";
@@ -52,6 +56,9 @@ const RESULT_LIMIT = 8;
 const RECENT_LIMIT = 5;
 const USAGE_KEY = "float_search_usage_v1";
 const DEBOUNCE_MS = 50;
+// The Windows Search index is slower; ask once typing pauses.
+const CONTENT_DEBOUNCE_MS = 200;
+const CONTENT_LIMIT = 6;
 
 // --- What the user opens, so habits rank first ---------------------------------
 
@@ -129,6 +136,65 @@ const KIND_LABEL: Record<SearchKind, string> = {
   folder: "Open",
   file: "Open",
 };
+
+// --- Quick Look --------------------------------------------------------------------
+
+function formatSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} bytes`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1000;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}
+
+const previews = new Map<string, SearchPreview | null>();
+
+/** Spotlight's preview pane: a big thumbnail or the start of a text file. */
+const QuickLook: React.FC<{ result: SearchResult }> = ({ result }) => {
+  const [preview, setPreview] = useState<SearchPreview | null | undefined>(() => previews.get(result.target));
+  useEffect(() => {
+    if (previews.has(result.target)) {
+      setPreview(previews.get(result.target));
+      return;
+    }
+    setPreview(undefined);
+    let cancelled = false;
+    getSearchPreview(result.target).then((p) => {
+      previews.set(result.target, p);
+      if (!cancelled) setPreview(p);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [result.target]);
+  const facts = [
+    preview?.size != null ? formatSize(preview.size) : null,
+    preview?.items != null ? `${preview.items} item${preview.items === 1 ? "" : "s"}` : null,
+    preview?.modified ? new Date(preview.modified).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : null,
+  ].filter(Boolean);
+  return (
+    <div className="search-preview" aria-label={`Preview of ${result.name}`}>
+      <div className="search-preview-stage">
+        {preview === undefined ? null : preview?.text != null ? (
+          <pre className="search-preview-text">{preview.text || "Empty file"}</pre>
+        ) : preview?.image ? (
+          <img src={`data:image/png;base64,${preview.image}`} alt="" draggable={false} />
+        ) : (
+          <span className="search-preview-none">No preview</span>
+        )}
+      </div>
+      <div className="search-preview-name">{result.name}</div>
+      <div className="search-preview-facts">{facts.join(" · ") || result.detail}</div>
+    </div>
+  );
+};
+
+const canPreview = (row: Row | undefined): row is { type: "result"; result: SearchResult } =>
+  row?.type === "result" && (row.result.kind === "file" || row.result.kind === "folder");
 
 // --- The view ----------------------------------------------------------------------
 
@@ -231,6 +297,10 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
     getShelf().then(setTray);
   }, []);
   const [results, setResults] = useState<SearchResult[]>([]);
+  // Files whose contents match, from the Windows Search index.
+  const [contents, setContents] = useState<SearchResult[]>([]);
+  // Quick Look pane open (Ctrl+Y, like ⌘Y in Spotlight).
+  const [peeking, setPeeking] = useState(false);
   const [selected, setSelected] = useState(0);
   const [ready, setReady] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -261,8 +331,13 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
     const q = query.trim();
     if (!q) {
       setResults([]);
+      setContents([]);
       return;
     }
+    const contentTimer = setTimeout(async () => {
+      const found = await searchContents(q, CONTENT_LIMIT);
+      if (id === requestRef.current) setContents(found);
+    }, CONTENT_DEBOUNCE_MS);
     const timer = setTimeout(async () => {
       const usage = loadUsage();
       const boosts = Object.fromEntries(Object.entries(usage).map(([t, u]) => [t, Math.min(30, u.count * 6)]));
@@ -271,7 +346,10 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
       setResults(found);
       setReady(isReady);
     }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(contentTimer);
+    };
   }, [query]);
 
   const answer = useMemo(() => quickAnswer(query), [query]);
@@ -298,9 +376,12 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
       );
     }
     list.push(...native.slice(3));
+    // Then documents that mention it, from the Windows Search index.
+    const shown = new Set(results.map((r) => r.target));
+    list.push(...contents.filter((r) => !shown.has(r.target)).map((result) => ({ type: "result" as const, result })));
     list.push({ type: "web", query: q });
     return list;
-  }, [query, recents, answer, results, clips, tray, tasks, notes, snippets]);
+  }, [query, recents, answer, results, contents, clips, tray, tasks, notes, snippets]);
 
   useEffect(() => {
     setSelected(0);
@@ -388,17 +469,23 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setSelected((s) => Math.max(0, s - 1));
+    } else if ((e.key === "y" || e.key === "Y") && e.ctrlKey) {
+      e.preventDefault();
+      setPeeking((p) => !p && canPreview(rows[selected]));
     } else if (e.key === "Enter") {
       e.preventDefault();
       activate(rows[selected], e.ctrlKey || e.altKey);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      if (query) setQuery("");
+      if (peeking) setPeeking(false);
+      else if (query) setQuery("");
       else onExit();
     }
   };
 
   const showEmptyHint = !query.trim() && rows.length === 0;
+  const selectedRow = rows[selected];
+  const peek = peeking && canPreview(selectedRow) ? selectedRow.result : null;
 
   return (
     <div className="view search-view">
@@ -418,6 +505,7 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
         {hotkey && !query && <kbd className="search-kbd">{hotkey}</kbd>}
       </label>
 
+      <div className={`search-body ${peek ? "peeking" : ""}`}>
       <div className="search-results" ref={listRef} role="listbox" aria-label="Results">
         {!query.trim() && rows.length > 0 && <div className="search-section">Recent</div>}
         {rows.map((row, i) => {
@@ -559,7 +647,21 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
                 <span className="search-name">{result.name}</span>
                 <span className="search-detail">{result.detail}</span>
               </span>
-              {isSelected && (
+              {isSelected && !peek && (result.kind === "file" || result.kind === "folder") && (
+                <button
+                  type="button"
+                  className="search-peek"
+                  title="Quick Look (Ctrl+Y)"
+                  aria-label="Quick Look"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPeeking(true);
+                  }}
+                >
+                  <Eye size={13} />
+                </button>
+              )}
+              {isSelected && !peek && (
                 <span className="search-hint">
                   {KIND_LABEL[result.kind]}
                   <CornerDownLeft size={12} />
@@ -572,6 +674,8 @@ export const SearchView: React.FC<SearchViewProps> = ({ initialQuery = "", onDon
           <div className="view-empty">Type to find an app, a file, a setting, or do a quick sum like 12% of 80</div>
         )}
         {query.trim() && !ready && results.length === 0 && <div className="search-section">Indexing your files…</div>}
+      </div>
+      {peek && <QuickLook result={peek} />}
       </div>
     </div>
   );
