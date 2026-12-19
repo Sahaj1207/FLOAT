@@ -32,7 +32,8 @@
   box-sizing: content-box;
   padding: 2px 4px;
   border: none;
-  border-radius: var(--r-control);
+  border-radius: calc(var(--r-control) * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   outline: none;
   background: none;
   font-family: inherit;

@@ -4,7 +4,7 @@
   flex-direction: column;
   gap: var(--s-3);
   height: 100%;
-  padding: var(--s-1) var(--s-5) var(--s-4);
+  padding: var(--s-1) var(--inset-panel) var(--inset-panel);
   box-sizing: border-box;
 }
 

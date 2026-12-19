@@ -9,8 +9,10 @@
 //! more colourful than what's behind it: a colour matrix boosts saturation.
 //! The web view draws the tint, highlights and content on top.
 //!
-//! Nothing is captured: DWM does the blur on the GPU, so it costs no CPU and
-//! FLOAT still appears normally in screenshots and screen sharing.
+//! With clear glass on (lens.rs, Windows 11), the blur is replaced by FLOAT's
+//! own Mac-style glass, drawn from a capture of the screen; FLOAT is then left
+//! out of screenshots and screen sharing. Otherwise nothing is captured: DWM
+//! does the blur on the GPU, so it costs no CPU and FLOAT appears normally.
 //!
 //! With liquid motion on (liquid.rs), this window instead covers the whole
 //! island window and draws the island's body itself, animated by the
@@ -35,10 +37,11 @@ use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
 };
+use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetWindowRect, PostMessageW, RegisterClassW,
-    SetWindowPos, ShowWindow, TranslateMessage, MSG, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WNDCLASSW,
+    SetWindowPos, ShowWindow, TranslateMessage, MSG, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WNDCLASSW, KillTimer, SetTimer, WM_TIMER,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, SetLayeredWindowAttributes, LWA_ALPHA,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
@@ -71,6 +74,32 @@ static BODY: Mutex<Option<(crate::liquid::BodyTarget, bool)>> = Mutex::new(None)
 /// Posted to the backdrop window to re-apply SHAPE on its own thread, where
 /// the composition objects live.
 const WM_APPLY: u32 = WM_APP + 1;
+/// Posted to turn liquid motion's lit rim to LIGHT.
+const WM_LIGHT: u32 = WM_APP + 2;
+
+/// Where the light falls on the island, in degrees from its resting angle.
+static LIGHT: Mutex<f32> = Mutex::new(0.0);
+/// A capture frame arrived for the clear glass.
+const WM_LENS_FRAME: u32 = WM_APP + 3;
+/// Redraws the clear glass while liquid motion morphs the island.
+const LENS_TIMER: usize = 0x4c45;
+/// The Clear glass setting.
+static CLEAR_GLASS: AtomicBool = AtomicBool::new(true);
+/// Mac glass's material: how light the glass is and the Glass tint setting.
+static TONE: Mutex<(f32, f32)> = Mutex::new((0.0, 0.45));
+/// To tell the island when Mac glass starts or stops drawing.
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// Tell the island whether Mac glass is what it sits on (its web layer then
+/// drops its own veil, as the native body does).
+fn announce_lens(on: bool) {
+    use tauri::Emitter;
+    if let Some(app) = APP.get() {
+        let _ = app.emit("mac-glass", on);
+    }
+}
+/// The island's windows are left out of capture right now.
+static EXCLUDED: AtomicBool = AtomicBool::new(false);
 
 /// Composition objects, owned by the backdrop thread.
 struct Glass {
@@ -78,6 +107,11 @@ struct Glass {
     visual: SpriteVisual,
     geometry: CompositionRoundedRectangleGeometry,
     body: Option<crate::liquid::Body>,
+    /// The system blur, for the plain visual and the body's island and bubble.
+    blur: [CompositionBrush; 3],
+    lens: Option<crate::lens::Lens>,
+    /// The visuals are painted with the clear glass (not the blur).
+    using_lens: bool,
 }
 
 thread_local! {
@@ -187,12 +221,13 @@ fn create_glass(hwnd: HWND) -> windows::core::Result<Glass> {
     let root = compositor.CreateContainerVisual()?;
     root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
     target.SetRoot(&root)?;
+    let blur = [glass_brush(&compositor)?, glass_brush(&compositor)?, glass_brush(&compositor)?];
     let visual = compositor.CreateSpriteVisual()?;
-    visual.SetBrush(&glass_brush(&compositor)?)?;
+    visual.SetBrush(&blur[0])?;
     let geometry = compositor.CreateRoundedRectangleGeometry()?;
     visual.SetClip(&compositor.CreateGeometricClipWithGeometry(&geometry)?)?;
     root.Children()?.InsertAtTop(&visual)?;
-    let body = match crate::liquid::Body::new(&compositor, &root, &glass_brush(&compositor)?, &glass_brush(&compositor)?) {
+    let body = match crate::liquid::Body::new(&compositor, &root, &blur[1], &blur[2]) {
         Ok(body) => {
             body.set_visible(false);
             Some(body)
@@ -202,7 +237,114 @@ fn create_glass(hwnd: HWND) -> windows::core::Result<Glass> {
             None
         }
     };
-    Ok(Glass { _target: target, visual, geometry, body })
+    let lens = match crate::lens::Lens::new(&compositor, hwnd, WM_LENS_FRAME) {
+        Ok(lens) => Some(lens),
+        Err(e) => {
+            crate::elog!("[BACKDROP] clear glass unavailable: {}", e.message());
+            None
+        }
+    };
+    Ok(Glass { _target: target, visual, geometry, body, blur, lens, using_lens: false })
+}
+
+/// Where the plain glass sits: desktop px x, y, width, height, and its
+/// corner radius, for `shape` in the island window at `rect`.
+fn plain_rect(rect: &RECT, shape: &Shape, scale: f64) -> (i32, i32, f64, f64, f64) {
+    // Slightly inside the island so the glass never peeks past its edge.
+    const INSET: f64 = 0.5;
+    let x = rect.left + ((shape.x + INSET) * scale).round() as i32;
+    let y = rect.top + ((shape.y + INSET) * scale).round() as i32;
+    let w = ((shape.width - INSET * 2.0) * scale).round();
+    let h = ((shape.height - INSET * 2.0) * scale).round();
+    let radius = (shape.bottom_radius * scale).min(w / 2.0).max(0.0);
+    (x, y, w, h, radius)
+}
+
+/// Clear glass: run it while glass is showing (and allowed), keep it drawn
+/// for the island's current shape, and paint the glass with it once it has a
+/// picture; otherwise put the system blur back and stop capturing.
+unsafe fn refresh_lens(backdrop: HWND) {
+    let main = HWND(MAIN.load(Ordering::Relaxed));
+    GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        let Some(glass) = glass.as_mut() else { return };
+        let body_mode = BODY_MODE.load(Ordering::Relaxed) && glass.body.is_some();
+        let mut rect = RECT::default();
+        let showing = ISLAND_VISIBLE.load(Ordering::Relaxed)
+            && main.0 != 0
+            && GetWindowRect(main, &mut rect).as_bool()
+            && if body_mode { glass.body.as_ref().is_some_and(|b| b.is_glass()) } else { SHAPE.lock().unwrap().is_some() };
+        let want = showing && CLEAR_GLASS.load(Ordering::Relaxed) && crate::lens::available();
+        let Some(lens) = glass.lens.as_mut() else { return };
+
+        if want && !EXCLUDED.load(Ordering::Relaxed) {
+            // Before the first frame, so the glass never shows the island itself.
+            if crate::lens::exclude_from_capture(&[main, backdrop], true) {
+                EXCLUDED.store(true, Ordering::Relaxed);
+            } else {
+                crate::lens::exclude_from_capture(&[main, backdrop], false);
+                crate::lens::give_up("Windows wouldn't leave the island out of capture");
+            }
+        }
+        let running = want && EXCLUDED.load(Ordering::Relaxed) && lens.start(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST));
+        if !running {
+            if glass.using_lens {
+                let _ = glass.visual.SetBrush(&glass.blur[0]);
+                if let Some(body) = &glass.body {
+                    let _ = body.set_glass_brushes(&glass.blur[1], &glass.blur[2]);
+                    let _ = body.set_lens_material(false);
+                }
+                glass.using_lens = false;
+                announce_lens(false);
+            }
+            lens.stop();
+            let _ = KillTimer(backdrop, LENS_TIMER);
+            if EXCLUDED.swap(false, Ordering::Relaxed) {
+                crate::lens::exclude_from_capture(&[main, backdrop], false);
+            }
+            return;
+        }
+
+        let scale = GetDpiForWindow(main) as f32 / 96.0;
+        let light = *LIGHT.lock().unwrap();
+        let (shapes, moving) = if body_mode {
+            lens.place(0.0, 0.0);
+            glass.body.as_ref().map(|b| b.lens_shapes()).unwrap_or_default()
+        } else {
+            let Some(shape) = *SHAPE.lock().unwrap() else { return };
+            let (x, y, w, h, radius) = plain_rect(&rect, &shape, scale as f64);
+            let (left, top) = ((x - rect.left) as f32, (y - rect.top) as f32);
+            lens.place(left, top);
+            let lens_shape = crate::lens::LensShape {
+                cx: left + w as f32 / 2.0,
+                cy: top + h as f32 / 2.0,
+                half_width: w as f32 / 2.0,
+                half_height: h as f32 / 2.0,
+                top_radius: if shape.top_radius < 0.5 { 0.0 } else { radius as f32 },
+                bottom_radius: radius as f32,
+                power: 2.0,
+            };
+            (vec![lens_shape], false)
+        };
+        let (tone_light, tint) = *TONE.lock().unwrap();
+        lens.render(rect, &shapes, light, scale, crate::lens::Tone { light: tone_light, tint });
+        if moving {
+            SetTimer(backdrop, LENS_TIMER, 8, None);
+        } else {
+            let _ = KillTimer(backdrop, LENS_TIMER);
+        }
+        if lens.ready() && !glass.using_lens {
+            if let Ok(brush) = lens.brush() {
+                let _ = glass.visual.SetBrush(&brush);
+                if let Some(body) = &glass.body {
+                    let _ = body.set_glass_brushes(&brush, &brush);
+                    let _ = body.set_lens_material(true);
+                }
+                glass.using_lens = true;
+                announce_lens(true);
+            }
+        }
+    });
 }
 
 /// Runs on the backdrop thread: place the window under the island and shape
@@ -224,6 +366,7 @@ unsafe fn apply_on_thread(backdrop: HWND) {
     let shape = *SHAPE.lock().unwrap();
     let Some(shape) = shape.filter(|_| ISLAND_VISIBLE.load(Ordering::Relaxed)) else {
         ShowWindow(backdrop, SW_HIDE);
+        refresh_lens(backdrop);
         return;
     };
     let mut rect = RECT::default();
@@ -231,12 +374,7 @@ unsafe fn apply_on_thread(backdrop: HWND) {
         return;
     }
     let scale = GetDpiForWindow(main) as f64 / 96.0;
-    // Slightly inside the island so the blur never peeks past its edge.
-    const INSET: f64 = 0.5;
-    let x = rect.left + ((shape.x + INSET) * scale).round() as i32;
-    let y = rect.top + ((shape.y + INSET) * scale).round() as i32;
-    let w = ((shape.width - INSET * 2.0) * scale).round();
-    let h = ((shape.height - INSET * 2.0) * scale).round();
+    let (x, y, w, h, radius) = plain_rect(&rect, &shape, scale);
     if w < 2.0 || h < 2.0 {
         ShowWindow(backdrop, SW_HIDE);
         return;
@@ -247,7 +385,7 @@ unsafe fn apply_on_thread(backdrop: HWND) {
             // One rounded rectangle with the bottom radius. A square top
             // (the docked notch) is made by extending the rectangle above the
             // window, so its top corners are cut off by the window edge.
-            let radius = (shape.bottom_radius * scale).min(w / 2.0).max(0.0) as f32;
+            let radius = radius as f32;
             let lift = if shape.top_radius < 0.5 { radius } else { 0.0 };
             let _ = glass.visual.SetSize(Vector2 { X: w as f32, Y: h as f32 });
             let _ = glass.geometry.SetOffset(Vector2 { X: 0.0, Y: -lift });
@@ -259,6 +397,7 @@ unsafe fn apply_on_thread(backdrop: HWND) {
     // Directly beneath the island window in z-order.
     SetWindowPos(backdrop, main, x, y, w as i32, h as i32, SWP_NOACTIVATE);
     ShowWindow(backdrop, SW_SHOWNOACTIVATE);
+    refresh_lens(backdrop);
 }
 
 /// Liquid motion: cover the island window and morph the body to its target.
@@ -267,6 +406,7 @@ unsafe fn apply_body(backdrop: HWND) {
     let mut rect = RECT::default();
     if !ISLAND_VISIBLE.load(Ordering::Relaxed) || main.0 == 0 || !GetWindowRect(main, &mut rect).as_bool() {
         ShowWindow(backdrop, SW_HIDE);
+        refresh_lens(backdrop);
         return;
     }
     let dpi = GetDpiForWindow(main) as f32 / 96.0;
@@ -286,11 +426,33 @@ unsafe fn apply_body(backdrop: HWND) {
     });
     SetWindowPos(backdrop, main, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE);
     ShowWindow(backdrop, SW_SHOWNOACTIVATE);
+    refresh_lens(backdrop);
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_APPLY {
         apply_on_thread(hwnd);
+        return LRESULT(0);
+    }
+    if msg == WM_LIGHT {
+        let degrees = *LIGHT.lock().unwrap();
+        GLASS.with(|glass| {
+            if let Some(body) = glass.borrow().as_ref().and_then(|g| g.body.as_ref()) {
+                let _ = body.set_light(degrees);
+            }
+        });
+        refresh_lens(hwnd);
+        return LRESULT(0);
+    }
+    if msg == WM_LENS_FRAME {
+        let fresh = GLASS.with(|glass| glass.borrow_mut().as_mut().and_then(|g| g.lens.as_mut()).is_some_and(|l| l.take_frame()));
+        if fresh {
+            refresh_lens(hwnd);
+        }
+        return LRESULT(0);
+    }
+    if msg == WM_TIMER && wparam.0 == LENS_TIMER {
+        refresh_lens(hwnd);
         return LRESULT(0);
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -309,6 +471,16 @@ fn apply() {
 /// Follow the island window when it moves.
 pub fn on_island_moved() {
     apply();
+}
+
+/// Whether the island is showing (not hidden for a fullscreen app).
+pub fn island_visible() -> bool {
+    ISLAND_VISIBLE.load(Ordering::Relaxed)
+}
+
+/// The island's own window.
+pub fn main_hwnd() -> HWND {
+    HWND(MAIN.load(Ordering::Relaxed))
 }
 
 pub fn set_island_visible(visible: bool) {
@@ -340,6 +512,43 @@ pub fn island_body(target: Option<crate::liquid::BodyTarget>, instant: bool) {
     apply();
 }
 
+/// The Clear glass setting: FLOAT's own Mac-style glass in place of the
+/// system blur (leaves FLOAT out of screenshots while it's showing).
+#[tauri::command]
+pub fn set_clear_glass(enabled: bool) {
+    CLEAR_GLASS.store(enabled, Ordering::Relaxed);
+    if enabled && glass_supported() {
+        crate::lens::request_access(apply);
+    }
+    apply();
+}
+
+/// Mac glass's material: `light` 0 (dark glass) to 1 (light glass, over
+/// bright things) and the Glass tint setting.
+#[tauri::command]
+pub fn glass_tone(light: f32, tint: f32) {
+    *TONE.lock().unwrap() = (light, tint);
+    let backdrop = BACKDROP.load(Ordering::Relaxed);
+    if backdrop != 0 {
+        unsafe {
+            let _ = PostMessageW(HWND(backdrop), WM_LIGHT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Liquid motion: turn the lit rim toward the light, `degrees` from rest.
+/// Cheap: no morph, just the gradient's direction.
+#[tauri::command]
+pub fn island_light(degrees: f32) {
+    *LIGHT.lock().unwrap() = degrees;
+    let backdrop = BACKDROP.load(Ordering::Relaxed);
+    if backdrop != 0 {
+        unsafe {
+            let _ = PostMessageW(HWND(backdrop), WM_LIGHT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 /// Whether Windows is drawing blur right now. Battery Saver and the
 /// Transparency effects switch turn it off (separately - Battery Saver
 /// doesn't change the effects setting), and then the blur comes out black;
@@ -355,6 +564,7 @@ pub fn glass_effects_enabled() -> bool {
 /// Tell the island when Windows turns its effects on or off.
 pub fn watch_effects(app: tauri::AppHandle) {
     use tauri::Emitter;
+    let _ = APP.set(app.clone());
     static SETTINGS: std::sync::OnceLock<Option<windows::UI::ViewManagement::UISettings>> = std::sync::OnceLock::new();
     let changed = move || {
         let _ = app.emit("glass-effects", glass_effects_enabled());

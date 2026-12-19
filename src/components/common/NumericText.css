@@ -1,0 +1,14 @@
+.numeric-text {
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+
+.numeric-slot {
+  position: relative;
+  display: inline-block;
+}
+
+.numeric-digit {
+  display: inline-block;
+}

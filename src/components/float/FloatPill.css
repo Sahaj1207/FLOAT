@@ -101,7 +101,7 @@
 }
 
 .pill-notif-close-btn {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--fill-2);
   border: none;
   color: var(--float-text-secondary);
   font-size: 11px;
@@ -118,7 +118,7 @@
 }
 
 .pill-notif-close-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--fill-3);
   color: var(--float-text-primary);
 }
 

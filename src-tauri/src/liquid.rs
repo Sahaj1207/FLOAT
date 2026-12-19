@@ -45,8 +45,11 @@ pub struct BodyTarget {
     pub scale: f64,
     /// Liquid glass (true) or solid black (false).
     pub glass: bool,
-    /// How dark the glass tint is, 0..1.
+    /// How opaque the glass tint is, 0..1.
     pub tint: f64,
+    /// 0 = dark glass, 1 = light glass (over bright backgrounds).
+    #[serde(default)]
+    pub light: f64,
     /// Spring: period of oscillation (seconds) and damping ratio.
     pub period: f64,
     pub damping: f64,
@@ -527,6 +530,8 @@ pub struct Body {
     fill: CompositionColorBrush,
     goo: LayerVisual,
     rim: ShapeVisual,
+    /// The lit rim's gradient, turned toward the light (set_light).
+    rim_gradient: CompositionLinearGradientBrush,
     strokes: [CompositionSpriteShape; 2],
     shadow: DropShadow,
     sheen: SpriteVisual,
@@ -534,6 +539,11 @@ pub struct Body {
     edge: LayerVisual,
     edge_stroke: CompositionSpriteShape,
     last: Option<BodyTarget>,
+    /// Mac glass is drawing: it makes its own material, so the grey veil
+    /// (the fill over the plain blur) is left out.
+    lens_material: std::cell::Cell<bool>,
+    /// The rim's width at this screen's scale, for putting it back.
+    rim_width: std::cell::Cell<f32>,
 }
 
 impl Body {
@@ -682,6 +692,7 @@ impl Body {
             fill,
             goo,
             rim,
+            rim_gradient: gradient,
             strokes: [stroke, bubble_stroke],
             shadow,
             sheen,
@@ -689,7 +700,97 @@ impl Body {
             edge,
             edge_stroke,
             last: None,
+            lens_material: std::cell::Cell::new(false),
+            rim_width: std::cell::Cell::new(1.2),
         })
+    }
+
+    /// Turn the lit rim by `degrees` from its resting diagonal (top-left to
+    /// bottom-right), about the island's centre, toward where the light is.
+    pub fn set_light(&self, degrees: f32) -> windows::core::Result<()> {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        // The resting line runs from (0,0) to (1,1); rotate its half (0.5,0.5).
+        let (hx, hy) = (0.5 * cos - 0.5 * sin, 0.5 * sin + 0.5 * cos);
+        self.rim_gradient.SetStartPoint(Vector2 { X: 0.5 - hx, Y: 0.5 - hy })?;
+        self.rim_gradient.SetEndPoint(Vector2 { X: 0.5 + hx, Y: 0.5 + hy })
+    }
+
+    /// Whether the body is glass (not the solid style).
+    pub fn is_glass(&self) -> bool {
+        self.last.is_some_and(|l| l.glass)
+    }
+
+    /// Paint the island and its bubble with these (the system blur, or the
+    /// clear glass from lens.rs).
+    /// Mac glass on or off: with it, the glass is its material, and the veil goes.
+    pub fn set_lens_material(&self, on: bool) -> windows::core::Result<()> {
+        if self.lens_material.replace(on) != on {
+            if let Some(last) = &self.last {
+                self.fill.SetColor(self.fill_color(last))?;
+            }
+            // Mac glass draws its own lit edge (lens.hlsl): the rim stroke
+            // would double it.
+            self.apply_rim_width()?;
+        }
+        Ok(())
+    }
+
+    fn apply_rim_width(&self) -> windows::core::Result<()> {
+        let width = if self.lens_material.get() { 0.0 } else { self.rim_width.get() };
+        for stroke in &self.strokes {
+            stroke.SetStrokeThickness(width)?;
+        }
+        Ok(())
+    }
+
+    /// The fill over the glass: solid black, or the tinted veil over the blur
+    /// (none over Mac glass, which makes its own material).
+    fn fill_color(&self, target: &BodyTarget) -> Color {
+        if !target.glass {
+            return Color { A: 255, R: 0, G: 0, B: 0 };
+        }
+        if self.lens_material.get() {
+            return Color { A: 0, R: 0, G: 0, B: 0 };
+        }
+        let light = target.light.clamp(0.0, 1.0);
+        let mix = |dark: f64, bright: f64| (dark + (bright - dark) * light).round() as u8;
+        Color { A: (target.tint.clamp(0.0, 1.0) * 255.0) as u8, R: mix(22.0, 250.0), G: mix(22.0, 250.0), B: mix(28.0, 252.0) }
+    }
+
+    pub fn set_glass_brushes(&self, island: &CompositionBrush, bubble: &CompositionBrush) -> windows::core::Result<()> {
+        self.glass.SetBrush(island)?;
+        self.bubble_glass.SetBrush(bubble)
+    }
+
+    /// The glass shapes as they are right now, mid-morph included, for the
+    /// clear glass's lens; and whether a morph is still moving them.
+    pub fn lens_shapes(&self) -> (Vec<crate::lens::LensShape>, bool) {
+        let mut shapes = Vec::new();
+        let mut moving = false;
+        let bubble_on = self.last.is_some_and(|l| l.bubble.is_some());
+        for (shape, wanted) in [(&self.island, true), (&self.bubble, bubble_on)] {
+            let Some(morph) = &shape.morph else { continue };
+            let busy = morph.started.elapsed().as_secs_f32() < morph.spring.settle();
+            moving |= busy;
+            if !wanted && !busy {
+                continue;
+            }
+            let (v, _) = if busy { morph.now() } else { (morph.to, (0.0, 0.0)) };
+            let [cx, top, w, h, tr, br, _, smoothing] = v.0;
+            let half = w.min(h) / 2.0;
+            let (bottom_radius, power) = lens_corner(br, smoothing, half);
+            let (top_radius, _) = lens_corner(tr, smoothing, half);
+            shapes.push(crate::lens::LensShape {
+                cx,
+                cy: top + h / 2.0,
+                half_width: w / 2.0,
+                half_height: h / 2.0,
+                top_radius,
+                bottom_radius,
+                power,
+            });
+        }
+        (shapes, moving)
     }
 
     /// Test bench only (examples/liquid_body.rs): hide named layers.
@@ -723,11 +824,9 @@ impl Body {
             self.shadow.SetBlurRadius(target.shadow_blur as f32 * dpi)?;
             self.shadow.SetOffset(Vector3 { X: 0.0, Y: target.shadow_y as f32 * dpi, Z: 0.0 })?;
         }
-        let style_changed = self.last.map_or(true, |l| l.glass != target.glass || l.tint != target.tint);
+        let style_changed = self.last.map_or(true, |l| l.glass != target.glass || l.tint != target.tint || l.light != target.light);
         if style_changed {
-            let alpha = if target.glass { (target.tint.clamp(0.0, 1.0) * 255.0) as u8 } else { 255 };
-            let shade = if target.glass { (22, 22, 28) } else { (0, 0, 0) };
-            self.fill.SetColor(Color { A: alpha, R: shade.0, G: shade.1, B: shade.2 })?;
+            self.fill.SetColor(self.fill_color(target))?;
             self.glass.SetIsVisible(target.glass)?;
             self.bubble_glass.SetIsVisible(target.glass)?;
             self.rim.SetIsVisible(target.glass)?;
@@ -735,9 +834,8 @@ impl Body {
             self.edge.SetIsVisible(target.glass)?;
             // The neck is solid black: only for the solid style.
             self.goo.SetIsVisible(!target.glass)?;
-            for stroke in &self.strokes {
-                stroke.SetStrokeThickness(1.2 * dpi)?;
-            }
+            self.rim_width.set(1.2 * dpi);
+            self.apply_rim_width()?;
             self.edge_stroke.SetStrokeThickness(18.0 * dpi)?;
         }
         let bubble_was = self.last.and_then(|l| l.bubble);
@@ -797,5 +895,35 @@ impl Body {
             self.sheen_brush.StartAnimation(&HSTRING::from(property), &follow)?;
         }
         Ok(())
+    }
+}
+
+/// The lens draws corners as a p-norm (superellipse); this is the one that
+/// traces the continuous corner `corner()` builds for radius `r`, so light
+/// bends along exactly the edge the body shows. Fitted numerically: at
+/// Apple's 60% smoothing the curve is a superellipse 1.18 r wide with
+/// exponent 2.45 (within 0.5% of r); with no smoothing, a circle. Smoothing
+/// shrinks where there is no room, as in `corner()`, so capsules stay round.
+fn lens_corner(r: f32, smoothing: f32, half: f32) -> (f32, f32) {
+    if r <= 0.0 {
+        return (0.0, 2.0);
+    }
+    let r = r.min(half);
+    let s = smoothing.clamp(0.0, (half / r - 1.0).max(0.0));
+    ((r * (1.0 + 0.3 * s)).min(half), 2.0 + 0.75 * s)
+}
+
+#[cfg(test)]
+mod lens_corner_tests {
+    use super::lens_corner;
+
+    #[test]
+    fn matches_the_drawn_corner() {
+        // The open island: 30 px corners with Apple's smoothing.
+        let (r, p) = lens_corner(30.0, 0.6, 122.0);
+        assert!((r - 35.4).abs() < 0.01 && (p - 2.45).abs() < 0.001);
+        // A capsule has no room to smooth: a plain circle.
+        assert_eq!(lens_corner(18.0, 0.6, 18.0), (18.0, 2.0));
+        assert_eq!(lens_corner(0.0, 0.6, 18.0), (0.0, 2.0));
     }
 }

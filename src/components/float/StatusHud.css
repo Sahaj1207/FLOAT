@@ -14,16 +14,16 @@
 }
 
 .status-hud-icon.charging {
-  color: #34c759;
+  color: var(--green);
 }
 
 .status-hud-icon.shelf,
 .status-hud-icon.bluetooth {
-  color: #0a84ff;
+  color: var(--tint);
 }
 
 .status-hud-icon.focus {
-  color: #a78bfa;
+  color: var(--focus);
 }
 
 .status-hud-dot {
@@ -86,8 +86,9 @@
   width: 24px;
   height: 11px;
   padding: 1.5px;
-  border: 1.5px solid rgba(255, 255, 255, 0.45);
-  border-radius: 3.5px;
+  border: 1.5px solid var(--fill-5);
+  border-radius: calc(3.5px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
 }
 
 .status-hud-cell::after {
@@ -98,7 +99,7 @@
   width: 2px;
   height: 4px;
   border-radius: 0 1px 1px 0;
-  background: rgba(255, 255, 255, 0.45);
+  background: var(--fill-5);
 }
 
 .status-hud-cell-fill {
@@ -114,8 +115,8 @@
 
 .status-hud-battery.low .status-hud-cell-fill,
 .status-hud-battery.low .status-hud-percent {
-  color: #ff453a;
-  background-color: #ff453a;
+  color: var(--red);
+  background-color: var(--red);
 }
 
 .status-hud-battery.low .status-hud-percent {
@@ -140,21 +141,21 @@
 
 /* Brightness HUD */
 .status-hud-icon.sun {
-  color: #ffd60a;
+  color: var(--yellow);
 }
 
 .status-hud-track {
   flex: 1;
   height: 6px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: var(--fill-3);
   overflow: hidden;
 }
 
 .status-hud-track-fill {
   display: block;
   height: 100%;
-  border-radius: 3px;
+  border-radius: 999px;
   background: var(--float-text-primary);
   transition: width 0.15s ease;
 }
@@ -185,7 +186,7 @@
   height: 24px;
   padding: 0 7px;
   border: none;
-  border-radius: 12px;
+  border-radius: 999px;
   background: var(--fill-2);
   color: var(--text-1);
   font: inherit;

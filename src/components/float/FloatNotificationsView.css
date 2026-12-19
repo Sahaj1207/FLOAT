@@ -5,6 +5,10 @@
   gap: var(--s-1);
   min-height: 0;
   overflow-y: auto;
+  /* Scroll edge: rows fade out under the island's edge instead of being cut. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+  /* No standing scrollbar, as on a Mac: the soft edge says there is more. */
+  scrollbar-width: none;
   margin-right: calc(var(--s-2) * -1);
   padding-right: var(--s-2);
 }
@@ -16,7 +20,8 @@
   gap: var(--s-3);
   flex-shrink: 0;
   padding: var(--s-2) var(--s-3);
-  border-radius: var(--r-tile);
+  border-radius: calc(var(--r-tile) * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: var(--fill-1);
   overflow: hidden;
   transition: background 0.15s ease;

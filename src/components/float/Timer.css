@@ -2,13 +2,13 @@
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-  color: #ff9f0a;
+  color: var(--orange);
 }
 
 .timer-readout {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  color: #ff9f0a;
+  color: var(--orange);
 }
 
 .timer-btn {
@@ -20,7 +20,7 @@
   border-radius: 50%;
   cursor: pointer;
   background: rgba(255, 159, 10, 0.2);
-  color: #ff9f0a;
+  color: var(--orange);
   transition: background 0.15s ease, transform 0.1s ease;
 }
 
@@ -50,12 +50,12 @@
 .timer-btn.ghost {
   width: 28px;
   height: 28px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--fill-2);
   color: var(--float-text-secondary);
 }
 
 .timer-btn.ghost:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--fill-3);
   color: var(--float-text-primary);
 }
 

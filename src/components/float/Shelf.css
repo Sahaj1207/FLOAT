@@ -46,8 +46,9 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 1.5px dashed rgba(255, 255, 255, 0.14);
-  border-radius: 16px;
+  border: 1.5px dashed var(--stroke-1);
+  border-radius: calc(var(--r-tile) * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   font-size: 12px;
   color: var(--float-text-secondary);
 }
@@ -75,14 +76,15 @@
   width: 92px;
   flex-shrink: 0;
   padding: 10px 6px 8px;
-  border-radius: var(--r-tile);
+  border-radius: calc(var(--r-tile) * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: var(--fill-1);
   cursor: grab;
   transition: background 0.15s ease;
 }
 
 .shelf-tile:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
 }
 
 .shelf-thumb {
@@ -96,7 +98,8 @@
 .shelf-thumb img {
   max-width: 100%;
   max-height: 100%;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   object-fit: contain;
   pointer-events: none;
 }
@@ -145,7 +148,7 @@
 }
 
 .shelf-actions button:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: var(--fill-4);
 }
 
 .shelf-actions svg {
@@ -163,7 +166,8 @@
   height: calc(100% - 16px);
   margin: 8px 0;
   border: 1.5px dashed color-mix(in srgb, #0a84ff 70%, transparent);
-  border-radius: 14px;
+  border-radius: calc(14px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: rgba(10, 132, 255, 0.1);
   font-size: 13px;
   font-weight: 600;
@@ -174,5 +178,5 @@
 .shelf-dropzone-icon {
   width: 22px;
   height: 22px;
-  color: #0a84ff;
+  color: var(--tint);
 }

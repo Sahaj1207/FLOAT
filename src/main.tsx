@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { loadSettings, applySettingsToDOM, applySettingsToNative, applySavedShortcuts } from "./services/settings";
 import { flushToDisk, hydrateFromDisk } from "./services/persist";
 import { listen } from "@tauri-apps/api/event";
+import { MotionConfig } from "framer-motion";
 
 // Copy Text's overlay and Settings are their own windows, loading this same page.
 const isTextGrab = window.location.hash === "#textgrab";
@@ -46,7 +47,11 @@ async function start() {
     ? (await import("./settings/SettingsApp")).SettingsApp
     : (await import("./App")).default;
   ReactDOM.createRoot(document.getElementById("root")!).render(
-    <React.StrictMode>{React.createElement(view)}</React.StrictMode>
+    <React.StrictMode>
+      {/* Windows' "Animation effects" switch (Reduce Motion): movement is
+          dropped and only fades remain, as on iPhone and Mac. */}
+      <MotionConfig reducedMotion="user">{React.createElement(view)}</MotionConfig>
+    </React.StrictMode>
   );
 }
 window.addEventListener("beforeunload", flushToDisk);

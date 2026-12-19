@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import type { IdleClock } from "../../services/settings";
+import { NumericText } from "../common/NumericText";
 
 interface IdleNotchProps {
   isPreview: boolean;
@@ -36,7 +37,7 @@ export const IdleNotch: React.FC<IdleNotchProps> = ({ isPreview, hasUnread, cloc
       <>
         {resting && (
           <span className="idle-clock" aria-label={`${timeText(now)}, ${dateText(now)}`}>
-            <span className={`idle-clock-text ${showDate ? "" : "on"}`}>{timeText(now)}</span>
+            <span className={`idle-clock-text ${showDate ? "" : "on"}`}><NumericText value={timeText(now)} /></span>
             {clock === "timeDate" && <span className={`idle-clock-text ${showDate ? "on" : ""}`}>{dateText(now)}</span>}
           </span>
         )}

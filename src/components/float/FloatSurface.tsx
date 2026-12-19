@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { TAB_SWAP } from "../../motion/swap";
 import { Bell, CircleCheck, House, Inbox, Search, SlidersHorizontal, Timer } from "lucide-react";
 import { MediaSession, MultiSessionState } from "../../platform/media";
 import { getPasteHotkey, getSearchHotkey, NotificationItem, openSettingsWindow } from "../../platform";
@@ -53,7 +54,6 @@ const TABS: Record<BarTab, { label: string; Icon: React.ComponentType<{ size?: n
 const LEFT_TABS: BarTab[] = ["home", "tray", "tasks", "timer"];
 const RIGHT_TABS: BarTab[] = ["search", "notifications", "controls"];
 
-const tabTransition = { duration: 0.18, ease: [0.16, 1, 0.3, 1] as const };
 
 export const FloatSurface: React.FC<FloatSurfaceProps> = ({
   onCollapse,
@@ -217,10 +217,7 @@ export const FloatSurface: React.FC<FloatSurfaceProps> = ({
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={welcome ? "welcome" : activeTab}
-            initial={{ opacity: 0, scale: 0.98, filter: "blur(6px)" }}
-            animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-            exit={{ opacity: 0, scale: 0.98, filter: "blur(6px)" }}
-            transition={tabTransition}
+            {...TAB_SWAP}
             style={{ width: "100%", height: "100%" }}
           >
             {body}

@@ -6,7 +6,7 @@
   flex-direction: column;
   gap: var(--s-3);
   height: 100%;
-  padding: var(--s-1) var(--s-5) var(--s-4);
+  padding: var(--s-1) var(--inset-panel) var(--inset-panel);
   box-sizing: border-box;
 }
 
@@ -67,14 +67,14 @@
 .segmented {
   display: inline-flex;
   padding: 2px;
-  border-radius: 9px;
+  border-radius: 999px;
   background: var(--fill-1);
 }
 
 .segmented button {
   padding: 4px 12px;
   border: none;
-  border-radius: 7px;
+  border-radius: 999px;
   background: none;
   color: var(--text-2);
   font: inherit;

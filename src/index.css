@@ -35,9 +35,24 @@
   --s-5: 20px;
   --s-6: 24px;
 
-  /* Concentric: panel corner minus padding gives the tile corner, and so on. */
-  --r-tile: 14px;
-  --r-control: 9px;
+  /* Concentric, as in macOS 26: an inner corner is the outer corner minus the
+     inset between them. The open island's corner (FloatShell's 30) minus the
+     views' inset gives the tile corner; a tile's corner minus its own inset
+     gives the control corner. */
+  /* Every corner is Apple's continuous corner (the "squircle" of iOS and
+     macOS): the curve starts earlier and eases into the straight edge, where
+     a circular arc meets it abruptly. Radii here are Apple's nominal radii;
+     a corner is drawn as a superellipse 1.18 times as wide with exponent
+     2.45 (corner-shape superellipse(1.29)), which traces Apple's curve to
+     within 0.5% of the radius. Capsules and circles stay round, as on Apple's
+     platforms, where a continuous corner turns circular at half the height. */
+  --corner-scale: 1;
+  --corner-shape: round;
+  --r-panel: 30px;
+  --inset-panel: 16px;
+  --r-tile: calc(var(--r-panel) - var(--inset-panel));
+  --inset-tile: 5px;
+  --r-control: calc(var(--r-tile) - var(--inset-tile));
 
   --text-1: rgba(255, 255, 255, 0.96);
   --text-2: rgba(235, 235, 245, 0.6);
@@ -186,4 +201,11 @@ body {
 
 .float-shell.capsule .split-bubble {
   corner-shape: round;
+}
+
+@supports (corner-shape: superellipse(2)) {
+  :root {
+    --corner-scale: 1.18;
+    --corner-shape: superellipse(1.29);
+  }
 }

@@ -4,6 +4,7 @@ import { VolumeActivity } from "../../activities/types";
 import { toggleMute } from "../../platform";
 import { Volume1, Volume2, VolumeX } from "lucide-react";
 import "./VolumeHud.css";
+import { NumericText } from "../common/NumericText";
 import { SPRING } from "../../motion/springs";
 
 interface VolumeHudProps {
@@ -39,7 +40,7 @@ export const VolumeHud: React.FC<VolumeHudProps> = ({ activity, onChange }) => {
           transition={SPRING.quick}
         />
       </div>
-      <span className="volume-hud-value">{muted ? "Muted" : percent}</span>
+      <span className="volume-hud-value">{muted ? "Muted" : <NumericText value={String(percent)} />}</span>
     </div>
   );
 };

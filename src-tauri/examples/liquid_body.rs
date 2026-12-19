@@ -119,6 +119,7 @@ fn main() -> windows::core::Result<()> {
             scale: 1.0,
             glass: !solid,
             tint: 0.225,
+            light: 0.0,
             period: 0.297,
             damping: 0.78,
             shadow: [0, 0, 0, if solid { 128 } else { 36 }],

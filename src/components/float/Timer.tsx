@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { formatTimer, timer, timerValue, TimerState } from "../../activities/timerStore";
 import { Pause, Play, Timer as TimerGlyph } from "lucide-react";
 import "./Timer.css";
+import { NumericText } from "../common/NumericText";
 
 /** Live readout; ticks only while running. */
 export const TimerReadout: React.FC<{ state: TimerState; className?: string }> = ({ state, className = "" }) => {
@@ -12,7 +13,14 @@ export const TimerReadout: React.FC<{ state: TimerState; className?: string }> =
     const id = setInterval(() => tick((n) => n + 1), stopwatch ? 100 : 250);
     return () => clearInterval(id);
   }, [state.running, stopwatch]);
-  return <span className={`timer-readout ${className}`}>{formatTimer(timerValue(state), stopwatch)}</span>;
+  const text = formatTimer(timerValue(state), stopwatch);
+  // A countdown's seconds roll, as on iPhone; a stopwatch's tenths move too
+  // fast to roll, so they just change.
+  return stopwatch ? (
+    <span className={`timer-readout ${className}`}>{text}</span>
+  ) : (
+    <NumericText value={text} className={`timer-readout ${className}`} />
+  );
 };
 
 export const TimerIcon: React.FC<{ className?: string }> = ({ className = "" }) => (

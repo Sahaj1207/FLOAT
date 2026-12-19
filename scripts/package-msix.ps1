@@ -95,7 +95,8 @@ $manifestContent = @"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  IgnorableNamespaces="uap rescap desktop">
+  xmlns:uap11="http://schemas.microsoft.com/appx/manifest/uap/windows10/11"
+  IgnorableNamespaces="uap rescap desktop uap11">
 
   <Identity
     Name="FLOAT.Island"
@@ -141,6 +142,8 @@ $manifestContent = @"
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
     <rescap:Capability Name="userNotificationListener" />
+    <!-- Clear glass: capture the screen behind the island without the yellow border -->
+    <uap11:Capability Name="graphicsCaptureWithoutBorder" />
     <!-- Wi-Fi / Bluetooth toggles (Windows.Devices.Radios) in packaged installs -->
     <DeviceCapability Name="radios" />
   </Capabilities>

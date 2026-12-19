@@ -40,7 +40,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.7);
+  background: var(--fill-5);
   box-shadow: 0 0 8px rgba(255, 255, 255, 0.25);
   flex-shrink: 0;
   transition: background var(--float-transition);
@@ -159,7 +159,7 @@
 
 .orb-preview-close:hover {
   opacity: 1;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
   color: var(--float-text-primary);
 }
 
@@ -217,7 +217,7 @@
 }
 
 .orb-qa-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
   color: var(--float-text-primary);
   transform: scale(1.08);
 }
@@ -239,13 +239,13 @@
 .orb-qa-btn-primary {
   width: 36px;
   height: 36px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--fill-2);
   color: var(--float-text-primary);
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.15);
 }
 
 .orb-qa-btn-primary:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--fill-3);
   color: #ffffff;
 }
 
@@ -259,7 +259,7 @@
 
 .orb-qa-close-btn:hover {
   opacity: 1;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--fill-2);
   color: var(--float-text-primary);
 }
 

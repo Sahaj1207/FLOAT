@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion, LayoutGroup, AnimatePresence } from "framer-motion";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FloatPill } from "./FloatPill";
 import { FloatSurface, SurfaceRequest } from "./FloatSurface";
 import { FloatOrb, OrbNotificationState, OrbFocusState } from "./FloatOrb";
@@ -44,7 +45,13 @@ import {
   subscribeToIslandAttached,
   islandDragStarted,
   setBackdrop,
+  glassProbe,
+  islandLight,
+  glassTone,
+  onMacGlass,
+  subscribeToGlassLight,
   islandBody,
+  setClearGlass,
   PrivacyState,
   HitRect,
   getMultiSessionState,
@@ -97,7 +104,9 @@ const FLOATING_IDLE_HEIGHT = 36;
 // like the Dynamic Island on iPhone and the new MacBook Pro.
 const PILL_DOCK_TOP = 6;
 const SURFACE_WIDTH = 580;
-const SURFACE_HEIGHT = 244;
+// 12 px taller than before, so the inset is 16 on every side (concentric
+// corners need an equal inset), with room for the same content.
+const SURFACE_HEIGHT = 256;
 const NOTIF_PREVIEW_WIDTH = 240;
 const NOTIF_PREVIEW_HEIGHT = 56;
 const QUICK_ACTIONS_WIDTH = 176;
@@ -164,6 +173,17 @@ const MORPH_SPRINGS = {
 // How far the island squishes while pressed.
 const PRESS_SCALE = { subtle: 0.985, balanced: 0.97, expressive: 0.955 };
 const PRESS_SPRING = SPRING.press;
+
+// --- Glass that adapts -----------------------------------------------------
+// Like macOS 26, glass over something bright turns light and its labels turn
+// dark (FloatShell.css). The brightness around the island (glassprobe.rs,
+// 0..1) flips it, with a gap between the two thresholds so it doesn't
+// flicker at the edge, and the change is eased over LIGHT_MS.
+const LIGHT_ON = 0.6;
+const LIGHT_OFF = 0.42;
+const LIGHT_MS = 350;
+/** The glass fill's opacity for a Glass Tint setting, dark (0) to light (1). */
+const glassFill = (tint: number, light: number) => tint * 0.5 * (1 - light) + (0.3 + tint * 0.4) * light;
 
 const getRestingDestination = (cfg: FloatSettings): "orb" | "compact" => {
   if (cfg.idleBehavior === "alwaysOrb") return "orb";
@@ -1169,6 +1189,7 @@ const FloatShell: React.FC = () => {
   let islandHeight: number;
   let bottomRadius: number;
   if (isExpanded) {
+    // Keep in step with --r-panel (index.css): the tiles inside are concentric with it.
     [islandWidth, islandHeight, bottomRadius] = [SURFACE_WIDTH, SURFACE_HEIGHT, 30];
   } else if (showDrop) {
     [islandWidth, islandHeight, bottomRadius] = [DROP_WIDTH, DROP_HEIGHT, 26];
@@ -1214,6 +1235,17 @@ const FloatShell: React.FC = () => {
   const liquid = settings.liquidMotion && glassSupported;
   const liquidRef = useRef(liquid);
   liquidRef.current = liquid;
+  // How light liquid motion's native body is drawn (see below).
+  const [liquidLight, setLiquidLight] = useState(0);
+  // Mac glass makes the glass's whole material (see lens.hlsl), so while it
+  // draws, the island lays no tinted veil of its own over it.
+  const [macGlass, setMacGlass] = useState(false);
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    onMacGlass(setMacGlass).then((f) => (off = f));
+    return () => off?.();
+  }, []);
+  useEffect(() => glassTone(liquidLight, settings.transparency), [liquidLight, settings.transparency]);
   // Floating pills and the orb are true capsules; everything else uses
   // continuous corners.
   const isCapsule = !docked && !isExpanded;
@@ -1273,6 +1305,11 @@ const FloatShell: React.FC = () => {
   // First paint, and whenever the corner style flips without a morph.
   useLayoutEffect(drawFrame, [drawFrame, isCapsule]);
 
+  // Clear glass (FLOAT's own Mac-style glass) or the system blur.
+  useEffect(() => {
+    setClearGlass(settings.clearGlass);
+  }, [settings.clearGlass]);
+
   // Glass switching on or off outside a morph (e.g. from Settings).
   useEffect(() => {
     if (liquid) return;
@@ -1312,7 +1349,8 @@ const FloatShell: React.FC = () => {
         smoothing: isCapsule ? 0 : CORNER_SMOOTHING,
         scale: pressScale,
         glass,
-        tint: settings.transparency * 0.5,
+        tint: glassFill(settings.transparency, liquidLight),
+        light: liquidLight,
         period: (2 * Math.PI) / Math.sqrt(spring.stiffness / mass),
         damping: spring.damping / (2 * Math.sqrt(spring.stiffness * mass)),
         ...liquidShadow(accentGlow ? accent : null, glass, isExpanded),
@@ -1320,7 +1358,108 @@ const FloatShell: React.FC = () => {
       !liquidShown.current
     );
     liquidShown.current = true;
-  }, [liquid, islandWidth, islandHeight, islandTop, topRadius, bottomRadius, ear, isCapsule, pressScale, glass, settings.transparency, settings.animationIntensity, accentGlow, accent, isExpanded]);
+  }, [liquid, islandWidth, islandHeight, islandTop, topRadius, bottomRadius, ear, isCapsule, pressScale, glass, settings.transparency, liquidLight, settings.animationIntensity, accentGlow, accent, isExpanded]);
+
+  // --- Light or dark glass: follows the brightness behind the glass --------
+  const [behindLight, setBehindLight] = useState(0);
+  useEffect(() => {
+    const pending = subscribeToGlassLight(setBehindLight);
+    return () => {
+      pending.then((unlisten) => unlisten());
+      glassProbe(null);
+    };
+  }, []);
+  // Watch only while the island is glass, around where it settles.
+  useEffect(() => {
+    if (!glass) {
+      glassProbe(null);
+      setBehindLight(0);
+      return;
+    }
+    glassProbe({ x: (WINDOW_WIDTH - islandWidth) / 2, y: islandTop, width: islandWidth, height: islandHeight, topRadius, bottomRadius });
+  }, [glass, islandWidth, islandHeight, islandTop, topRadius, bottomRadius]);
+  const [lightGlass, setLightGlass] = useState(false);
+  useEffect(() => {
+    if (!glass) setLightGlass(false);
+    else if (behindLight >= LIGHT_ON) setLightGlass(true);
+    else if (behindLight <= LIGHT_OFF) setLightGlass(false);
+  }, [glass, behindLight]);
+  const targetLight = lightGlass ? 1 : 0;
+  const lightRef = useRef(0);
+  // Eased over LIGHT_MS on the CSS variable; liquid motion's native body
+  // follows in a few steps.
+  useEffect(() => {
+    const from = lightRef.current;
+    if (Math.abs(from - targetLight) < 0.005) return;
+    const start = performance.now();
+    let frame = 0;
+    let lastStep = Math.round(from * 5);
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / LIGHT_MS);
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const value = from + (targetLight - from) * eased;
+      lightRef.current = value;
+      shellRef.current?.style.setProperty("--glass-light", value.toFixed(3));
+      const step = Math.round(value * 5);
+      // In steps, for the native body and Mac glass (cheap to send).
+      if (step !== lastStep || t === 1) {
+        lastStep = step;
+        setLiquidLight(t === 1 ? targetLight : step / 5);
+      }
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [targetLight]);
+
+  // --- A highlight that moves with the glass -------------------------------
+  // Light falls from above the middle of the screen: the lit rim and the
+  // sheen turn toward it as the pill crosses the screen, and lag a little
+  // while it's dragged, then settle on a spring.
+  const rimGradientRef = useRef<SVGLinearGradientElement>(null);
+  const glossGradientRef = useRef<SVGRadialGradientElement>(null);
+  useEffect(() => {
+    let tilt = 0;
+    let lastX: number | null = null;
+    let lastTime = 0;
+    let frame = 0;
+    let windowX = window.screenX;
+    let lastDegrees = 0;
+    const apply = () => {
+      const screenLeft = (window.screen as Screen & { availLeft?: number }).availLeft ?? 0;
+      const across = (windowX + WINDOW_WIDTH / 2 - screenLeft) / Math.max(1, window.screen.width);
+      const side = Math.min(1, Math.max(0, across)) - 0.5;
+      const degrees = Math.round((-side * 50 + tilt) * 2) / 2;
+      rimGradientRef.current?.setAttribute("gradientTransform", `rotate(${degrees} 0.5 0.5)`);
+      // The native glass (liquid motion's rim, clear glass's shading) follows
+      // the light too; tell it only when it turns.
+      if (glassRef.current && degrees !== lastDegrees) islandLight(degrees);
+      lastDegrees = degrees;
+      glossGradientRef.current?.setAttribute("cx", (0.3 - side * 0.5 - tilt / 80).toFixed(3));
+    };
+    const settle = () => {
+      tilt *= 0.86;
+      if (Math.abs(tilt) < 0.2) tilt = 0;
+      apply();
+      frame = tilt !== 0 ? requestAnimationFrame(settle) : 0;
+    };
+    apply();
+    const pending = getCurrentWindow().onMoved(({ payload }) => {
+      const now = performance.now();
+      windowX = payload.x / (window.devicePixelRatio || 1);
+      if (lastX !== null && now - lastTime < 120) {
+        const velocity = (windowX - lastX) / Math.max(1, now - lastTime);
+        tilt = Math.max(-14, Math.min(14, tilt * 0.6 - velocity * 6));
+      }
+      lastX = windowX;
+      lastTime = now;
+      if (!frame) frame = requestAnimationFrame(settle);
+    });
+    return () => {
+      pending.then((unlisten) => unlisten());
+      cancelAnimationFrame(frame);
+    };
+  }, []);
 
   const prevGeometryRef = useRef({ width: islandWidth, height: islandHeight });
   useEffect(() => {
@@ -1625,7 +1764,7 @@ const FloatShell: React.FC = () => {
   return (
     <motion.div
       ref={shellRef}
-      className={`float-shell ${liquid ? "native-body" : ""} ${accentGlow ? "accent-glow" : ""} ${docked ? "attached" : "floating"} ${glass ? "glass" : "solid"} ${isExpanded ? "expanded" : ""} ${isCapsule ? "capsule" : ""}`}
+      className={`float-shell ${liquid ? "native-body" : ""} ${accentGlow ? "accent-glow" : ""} ${docked ? "attached" : "floating"} ${glass ? "glass" : "solid"} ${glass && macGlass ? "mac-glass" : ""} ${isExpanded ? "expanded" : ""} ${isCapsule ? "capsule" : ""}`}
       onUpdate={syncFrame}
       style={accent ? ({ "--float-accent": accent } as React.CSSProperties) : undefined}
       animate={{
@@ -1646,7 +1785,7 @@ const FloatShell: React.FC = () => {
       <svg className="island-outline" aria-hidden="true">
         <defs>
           {/* Glass: light catches the top-left and bottom-right corners. */}
-          <linearGradient id="island-rim" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient ref={rimGradientRef} id="island-rim" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor="#fff" stopOpacity="0.9" />
             <stop offset="0.18" stopColor="#fff" stopOpacity="0.3" />
             <stop offset="0.45" stopColor="#fff" stopOpacity="0.1" />
@@ -1654,7 +1793,7 @@ const FloatShell: React.FC = () => {
             <stop offset="0.85" stopColor="#fff" stopOpacity="0.45" />
             <stop offset="1" stopColor="#fff" stopOpacity="0.7" />
           </linearGradient>
-          <radialGradient id="island-gloss" cx="0.3" cy="-0.2" r="1.1">
+          <radialGradient ref={glossGradientRef} id="island-gloss" cx="0.3" cy="-0.2" r="1.1">
             <stop offset="0" stopColor="#fff" stopOpacity="0.18" />
             <stop offset="0.55" stopColor="#fff" stopOpacity="0" />
           </radialGradient>

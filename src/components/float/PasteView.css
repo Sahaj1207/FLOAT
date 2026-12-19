@@ -7,7 +7,8 @@
   width: 24px;
   height: 24px;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   object-fit: cover;
   background: var(--fill-2);
 }
@@ -21,7 +22,8 @@
   margin-right: 4px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: var(--fill-2);
   color: var(--text-1);
   cursor: pointer;

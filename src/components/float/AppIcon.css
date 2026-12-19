@@ -10,5 +10,5 @@
   justify-content: center;
   font-weight: 700;
   line-height: 1;
-  color: rgba(255, 255, 255, 0.92);
+  color: var(--text-1);
 }

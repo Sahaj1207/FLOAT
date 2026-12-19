@@ -78,6 +78,31 @@ export async function subscribeToGlassEffects(callback: (enabled: boolean) => vo
   return await listen<boolean>("glass-effects", (event) => callback(event.payload));
 }
 
+/** Watch how bright the screen is around the floating glass island (null = stop). */
+export function glassProbe(shape: BackdropShape | null): void {
+  invoke("glass_probe", { shape }).catch(() => {});
+}
+
+/** Brightness around the glass island, 0 (black) to 1 (white). */
+export async function subscribeToGlassLight(callback: (light: number) => void): Promise<UnlistenFn> {
+  return await listen<number>("glass-light", (event) => callback(event.payload));
+}
+
+/** Mac glass's material: `light` 0 (dark glass) to 1 (light), and the Glass tint setting. */
+export function glassTone(light: number, tint: number): void {
+  invoke("glass_tone", { light, tint }).catch(() => {});
+}
+
+/** Whether Mac glass is drawing under the island (it makes its own material). */
+export async function onMacGlass(callback: (on: boolean) => void): Promise<() => void> {
+  return await listen<boolean>("mac-glass", (event) => callback(event.payload));
+}
+
+/** Liquid motion: turn the native lit rim `degrees` from its resting angle. */
+export function islandLight(degrees: number): void {
+  invoke("island_light", { degrees }).catch(() => {});
+}
+
 /** Position the native blur backdrop under the island (null = no glass). */
 export function setBackdrop(shape: BackdropShape | null): void {
   invoke("set_backdrop", { shape }).catch(() => {});
@@ -103,6 +128,13 @@ export interface BodyTarget {
   shadow: [number, number, number, number];
   shadowBlur: number;
   shadowY: number;
+  /** 0 = dark glass, 1 = light glass (over bright backgrounds). */
+  light?: number;
+}
+
+/** Clear glass: FLOAT's own Mac-style glass in place of Windows' blur. */
+export function setClearGlass(enabled: boolean): void {
+  invoke("set_clear_glass", { enabled }).catch(() => {});
 }
 
 /** Liquid motion: Windows draws and springs the island's body (null = the web view draws it). */

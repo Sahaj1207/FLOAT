@@ -13,7 +13,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px var(--s-4) 4px;
+  /* The same inset as the sides: the capsule buttons (radius 14) sit
+     concentric in the island's 30 px corners (30 - 16 = 14). */
+  padding: var(--inset-panel) var(--inset-panel) 4px;
   position: relative;
   flex-shrink: 0;
   z-index: 10;
@@ -63,15 +65,15 @@
 .float-surface-handle {
   width: 36px;
   height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: var(--fill-3);
   transition: background var(--float-transition), width var(--float-transition);
 }
 
 .float-surface-header-center:hover .float-surface-handle,
 .float-surface-header-center:active .float-surface-handle {
   width: 48px;
-  background: rgba(255, 255, 255, 0.5);
+  background: var(--fill-5);
 }
 
 .float-surface-nav {
@@ -90,7 +92,7 @@
   height: 28px;
   padding: 0;
   border: none;
-  border-radius: 9px;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-2);
   cursor: pointer;

@@ -16,13 +16,13 @@
   flex-shrink: 0;
   border: none;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--fill-2);
   color: var(--float-text-primary);
   cursor: pointer;
 }
 
 .volume-hud-icon:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--fill-3);
 }
 
 .volume-hud-icon svg {
@@ -33,14 +33,14 @@
 .volume-hud-track {
   flex: 1;
   height: 6px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: var(--fill-3);
   overflow: hidden;
 }
 
 .volume-hud-fill {
   height: 100%;
-  border-radius: 3px;
+  border-radius: 999px;
   background: var(--float-accent);
 }
 

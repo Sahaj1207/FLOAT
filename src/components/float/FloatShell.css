@@ -1,3 +1,35 @@
+/* ---- Adaptive appearance --------------------------------------------------
+   Like macOS 26, glass over something bright turns light and its labels turn
+   dark. --glass-light (0 = dark, 1 = light) is eased by FloatShell when the
+   brightness behind the island crosses over; every colour token blends
+   between Apple's dark and light values. They're defined here, not on :root,
+   so they're worked out with the shell's own --glass-light. Dark and light
+   labels share their opacities, so only the colour moves. */
+.float-shell {
+  --light: var(--glass-light, 0);
+  --dark: calc(1 - var(--light));
+  --text-1: rgba(calc(255 * var(--dark)), calc(255 * var(--dark)), calc(255 * var(--dark)), calc(0.96 - 0.11 * var(--light)));
+  --text-2: rgba(calc(60 + 175 * var(--dark)), calc(60 + 175 * var(--dark)), calc(67 + 178 * var(--dark)), 0.6);
+  --text-3: rgba(calc(60 + 175 * var(--dark)), calc(60 + 175 * var(--dark)), calc(67 + 178 * var(--dark)), 0.3);
+  --fill-1: rgba(calc(120 + 135 * var(--dark)), calc(120 + 135 * var(--dark)), calc(128 + 127 * var(--dark)), calc(0.06 + 0.02 * var(--light)));
+  --fill-2: rgba(calc(120 + 135 * var(--dark)), calc(120 + 135 * var(--dark)), calc(128 + 127 * var(--dark)), calc(0.1 + 0.02 * var(--light)));
+  --fill-3: rgba(calc(120 + 135 * var(--dark)), calc(120 + 135 * var(--dark)), calc(128 + 127 * var(--dark)), 0.16);
+  --fill-4: rgba(calc(120 + 135 * var(--dark)), calc(120 + 135 * var(--dark)), calc(128 + 127 * var(--dark)), 0.24);
+  /* Strong marks: battery outlines, handles. */
+  --fill-5: rgba(calc(60 + 195 * var(--dark)), calc(60 + 195 * var(--dark)), calc(67 + 188 * var(--dark)), 0.45);
+  --stroke-1: rgba(calc(255 * var(--dark)), calc(255 * var(--dark)), calc(255 * var(--dark)), calc(0.15 - 0.03 * var(--light)));
+  --stroke-2: rgba(calc(255 * var(--dark)), calc(255 * var(--dark)), calc(255 * var(--dark)), calc(0.25 - 0.05 * var(--light)));
+  /* System colours: Apple's dark and light variants. */
+  --tint: rgb(calc(10 * var(--dark)), calc(132 - 10 * var(--light)), 255);
+  --green: rgb(calc(48 + 4 * var(--light)), calc(209 - 10 * var(--light)), calc(88 + 1 * var(--light)));
+  --orange: rgb(255, calc(159 - 10 * var(--light)), calc(10 * var(--dark)));
+  --red: rgb(255, calc(69 - 10 * var(--light)), calc(58 - 10 * var(--light)));
+  --yellow: rgb(255, calc(214 - 10 * var(--light)), calc(10 * var(--dark)));
+  --float-text-primary: var(--text-1);
+  --float-text-secondary: var(--text-2);
+  color: var(--text-1);
+}
+
 .float-shell {
   position: relative;
   /* Squish and morph from the screen edge so the notch never detaches. */
@@ -52,7 +84,26 @@
    (the Glass Tint setting scales it), a sheen across the top, a soft glow
    inside the rim, light on two corners and a drop shadow. */
 .float-shell.glass {
-  --island-fill: rgba(22, 22, 28, calc(var(--float-glass-tint) * 0.5));
+  /* Over bright backgrounds the glass turns light (--glass-light, see below). */
+  --island-fill: rgba(
+    calc(22 + 228 * var(--glass-light, 0)),
+    calc(22 + 228 * var(--glass-light, 0)),
+    calc(28 + 224 * var(--glass-light, 0)),
+    calc(
+      var(--float-glass-tint) * 0.5 * (1 - var(--glass-light, 0)) +
+        (0.3 + var(--float-glass-tint) * 0.4) * var(--glass-light, 0)
+    )
+  );
+}
+
+/* Mac glass draws the whole material itself (lens.hlsl): no veil on top. */
+.float-shell.glass.mac-glass {
+  --island-fill: transparent;
+}
+
+/* ...and its own lit edge, so the rim stroke would double it. */
+.float-shell.glass.mac-glass .island-rim {
+  display: none;
 }
 
 .float-shell.glass .island-gloss {
@@ -97,8 +148,13 @@
 
 /* The split bubble has no blur behind it, so it carries more tint. */
 .float-shell.glass .split-bubble {
-  background: rgba(18, 18, 22, calc(var(--float-glass-tint) + 0.35));
-  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(
+    calc(18 + 227 * var(--glass-light, 0)),
+    calc(18 + 227 * var(--glass-light, 0)),
+    calc(22 + 225 * var(--glass-light, 0)),
+    calc((var(--float-glass-tint) + 0.35) * (1 - var(--glass-light, 0)) + (0.55 + var(--float-glass-tint) * 0.3) * var(--glass-light, 0))
+  );
+  border-color: var(--stroke-1);
 }
 
 .float-shell.accent-glow .split-bubble {

@@ -10,9 +10,13 @@
   grid-template-columns: 1fr 1fr;
   gap: 10px;
   height: 100%;
-  padding: var(--s-1) var(--s-5) var(--s-4);
+  padding: var(--s-1) var(--inset-panel) var(--inset-panel);
   box-sizing: border-box;
   overflow-y: auto;
+  /* Scroll edge: rows fade out under the island's edge instead of being cut. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+  /* No standing scrollbar, as on a Mac: the soft edge says there is more. */
+  scrollbar-width: none;
 }
 
 .cc-column {
@@ -27,7 +31,8 @@
   flex-direction: column;
   gap: 4px;
   padding: 9px 11px;
-  border-radius: var(--r-tile);
+  border-radius: calc(var(--r-tile) * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: var(--fill-1);
 }
 
@@ -46,7 +51,7 @@
   flex-shrink: 0;
   border: none;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
   color: var(--float-text-primary);
   cursor: default;
 }
@@ -107,7 +112,7 @@ button.cc-badge {
   margin-left: auto;
   padding: 0;
   border: none;
-  border-radius: 10px;
+  border-radius: 999px;
   background: rgba(120, 120, 128, 0.36);
   cursor: pointer;
   transition: background 0.2s ease;
@@ -156,7 +161,7 @@ button.cc-badge {
 
 .cc-error {
   font-size: 11px;
-  color: #ff6961;
+  color: var(--red);
 }
 
 .cc-slider {
@@ -164,8 +169,8 @@ button.cc-badge {
   min-width: 0;
   height: 6px;
   appearance: none;
-  border-radius: 3px;
-  background: linear-gradient(to right, var(--cc-color, var(--float-accent)) var(--cc-fill), rgba(255, 255, 255, 0.14) var(--cc-fill));
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--cc-color, var(--float-accent)) var(--cc-fill), var(--fill-3) var(--cc-fill));
   cursor: pointer;
 }
 
@@ -220,15 +225,15 @@ button.cc-badge {
 }
 
 .cc-mini-button:hover {
-  background: rgba(255, 255, 255, 0.11);
+  background: var(--fill-2);
 }
 
 .cc-mini-button.on .cc-mini-value {
-  color: #a78bfa;
+  color: var(--focus);
 }
 
 .cc-badge.sun {
-  color: #ffd60a;
+  color: var(--yellow);
 }
 
 .cc-quick-icon,

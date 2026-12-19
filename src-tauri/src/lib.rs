@@ -20,7 +20,9 @@ mod datastore;
 mod diag;
 mod downloads;
 mod focus;
+mod glassprobe;
 mod hotkeys;
+mod lens;
 mod liquid;
 mod lyrics;
 mod media;
@@ -78,6 +80,10 @@ pub fn run() {
             backdrop::glass_supported,
             backdrop::glass_effects_enabled,
             backdrop::island_body,
+            glassprobe::glass_probe,
+            backdrop::island_light,
+            backdrop::glass_tone,
+            backdrop::set_clear_glass,
             window::island_drag_started,
             autostart::get_autostart,
             autostart::set_autostart,
@@ -166,6 +172,7 @@ pub fn run() {
         ])
         .setup(|app| {
             diag::init(app);
+            glassprobe::init(app.handle());
             shelf::init(app);
             search::init();
             downloads::init(app);

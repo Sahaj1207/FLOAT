@@ -15,6 +15,7 @@ import { TimerPill } from "./Timer";
 import { DropZone } from "./Shelf";
 import { StatusHud } from "./StatusHud";
 import "./FloatPill.css";
+import { PILL_SWAP } from "../../motion/swap";
 
 interface FloatPillProps {
   onClick: () => void;
@@ -96,10 +97,7 @@ export const FloatPill: React.FC<FloatPillProps> = ({
           <motion.div
             key={contentKey}
             className="float-pill-swap"
-            initial={{ opacity: 0, scale: 0.9, filter: "blur(8px)" }}
-            animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-            exit={{ opacity: 0, scale: 0.9, filter: "blur(8px)" }}
-            transition={{ duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }}
+            {...PILL_SWAP}
           >
         {dropCount ? (
           <DropZone count={dropCount} />

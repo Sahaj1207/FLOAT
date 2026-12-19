@@ -22,13 +22,13 @@
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--fill-2);
   color: var(--float-text-primary);
   cursor: pointer;
 }
 
 .nl-back:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--fill-3);
 }
 
 .nl-back svg {
@@ -53,7 +53,7 @@
   font: inherit;
   font-size: 11px;
   font-weight: 600;
-  color: #0a84ff;
+  color: var(--tint);
   cursor: pointer;
 }
 
@@ -86,12 +86,13 @@
 
 .nl-error {
   font-size: 11px;
-  color: #ff6961;
+  color: var(--red);
 }
 
 .nl-row-wrap.open {
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.05);
+  border-radius: calc(10px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
+  background: var(--fill-1);
 }
 
 .nl-row {
@@ -102,7 +103,8 @@
   flex-shrink: 0;
   padding: 6px 9px;
   border: none;
-  border-radius: 10px;
+  border-radius: calc(10px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: transparent;
   color: var(--float-text-primary);
   font: inherit;
@@ -113,7 +115,7 @@
 }
 
 .nl-row:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--fill-2);
 }
 
 .nl-row.connected {
@@ -139,7 +141,7 @@
 }
 
 .nl-row.connected .nl-state {
-  color: #0a84ff;
+  color: var(--tint);
 }
 
 .nl-lock {
@@ -160,7 +162,7 @@
 .nl-bars span {
   flex: 1;
   border-radius: 1px;
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--fill-4);
 }
 
 .nl-bars span.on {
@@ -173,7 +175,7 @@
   flex-shrink: 0;
   margin: 0 4px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--fill-4);
 }
 
 .nl-dot.on {
@@ -191,8 +193,9 @@
   flex: 1;
   min-width: 0;
   padding: 5px 9px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 8px;
+  border: 1px solid var(--stroke-1);
+  border-radius: calc(8px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   outline: none;
   background: rgba(0, 0, 0, 0.35);
   color: var(--float-text-primary);
@@ -202,13 +205,14 @@
 }
 
 .nl-password input:focus {
-  border-color: #0a84ff;
+  border-color: var(--tint);
 }
 
 .nl-password button {
   padding: 5px 11px;
   border: none;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: #0a84ff;
   color: #fff;
   font: inherit;
@@ -223,6 +227,6 @@
 }
 
 .nl-password button.ghost {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
   color: var(--float-text-primary);
 }

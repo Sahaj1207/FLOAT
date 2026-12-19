@@ -33,7 +33,8 @@
 .media-pill-art-container {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -44,13 +45,14 @@
 .media-pill-art-frame {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   overflow: hidden;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--fill-1);
   transform-origin: center center;
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-radius 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   will-change: transform;
@@ -58,7 +60,8 @@
 
 .media-pill-art-container.preview .media-pill-art-frame {
   transform: scale(1.1667); /* 24px * 1.1667 ≈ 28px */
-  border-radius: 6px;
+  border-radius: calc(6px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
 }
 
 .media-pill-art-inner {
@@ -181,7 +184,7 @@
 }
 
 .media-pill-control:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
   transform: scale(1.06);
 }
 
@@ -207,10 +210,11 @@
 .multi-session-badge {
   font-size: 10px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.7);
-  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-2);
+  background: var(--fill-2);
   padding: 1px 5px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   letter-spacing: 0.5px;
 }
 
@@ -220,7 +224,7 @@
   left: 0;
   right: 0;
   height: 3px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
   overflow: hidden;
   border-bottom-left-radius: inherit;
   border-bottom-right-radius: inherit;

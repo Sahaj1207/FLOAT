@@ -34,7 +34,8 @@
   height: 26px;
   padding: 0;
   border: none;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: none;
   color: var(--text-2);
   cursor: pointer;
@@ -76,7 +77,8 @@
   padding: var(--s-2) var(--s-3);
   box-sizing: border-box;
   border: none;
-  border-radius: var(--r-tile);
+  border-radius: calc(var(--r-tile) * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   outline: none;
   resize: none;
   background: var(--fill-1);
@@ -107,7 +109,8 @@
   justify-content: center;
   gap: var(--s-2);
   border: none;
-  border-radius: var(--r-tile);
+  border-radius: calc(var(--r-tile) * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: var(--fill-1);
   color: var(--text-2);
   font: inherit;

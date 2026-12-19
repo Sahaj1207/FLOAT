@@ -44,8 +44,9 @@
   flex: 1;
   align-items: center;
   justify-content: center;
-  border: 1.5px dashed rgba(255, 255, 255, 0.14);
-  border-radius: 16px;
+  border: 1.5px dashed var(--stroke-1);
+  border-radius: calc(var(--r-tile) * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   font-size: 12px;
   color: var(--float-text-secondary);
 }
@@ -69,7 +70,8 @@
   width: 150px;
   flex-shrink: 0;
   padding: 10px 11px 8px;
-  border-radius: var(--r-tile);
+  border-radius: calc(var(--r-tile) * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   background: var(--fill-1);
   cursor: pointer;
   outline: none;
@@ -78,7 +80,7 @@
 
 .clip-item:hover,
 .clip-item:focus-visible {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-2);
 }
 
 .clip-item.copied {
@@ -101,7 +103,8 @@
   max-width: 100%;
   max-height: 86px;
   align-self: center;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--corner-scale));
+  corner-shape: var(--corner-shape);
   object-fit: contain;
 }
 
@@ -112,7 +115,7 @@
 }
 
 .clip-item.copied .clip-meta {
-  color: #34c759;
+  color: var(--green);
   font-weight: 600;
 }
 
@@ -161,7 +164,7 @@
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--fill-2);
   color: var(--text-1);
   opacity: 0;
   cursor: pointer;
@@ -180,7 +183,7 @@
 }
 
 .clip-pin:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--fill-3);
 }
 
 .clip-pin:active {

@@ -49,7 +49,7 @@ export const AppIcon: React.FC<AppIconProps> = ({ appId, appName, size = 20, cla
     };
   }, [appId]);
 
-  const style = { width: size, height: size, borderRadius: Math.round(size * 0.28) };
+  const style = { width: size, height: size, borderRadius: `calc(${size * 0.2237}px * var(--corner-scale))`, cornerShape: "var(--corner-shape)" } as React.CSSProperties;
   if (url) {
     return <img className={`app-icon ${className}`} style={style} src={url} alt="" draggable={false} />;
   }
