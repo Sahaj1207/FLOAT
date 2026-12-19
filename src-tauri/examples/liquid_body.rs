@@ -15,6 +15,21 @@ macro_rules! elog {
 #[allow(dead_code)]
 mod liquid;
 
+/// liquid.rs describes the island's shape for the Mac glass shader
+/// (src/lens.rs). The bench draws no Mac glass, so it only needs the type.
+#[allow(dead_code)]
+mod lens {
+    pub struct LensShape {
+        pub cx: f32,
+        pub cy: f32,
+        pub half_width: f32,
+        pub half_height: f32,
+        pub top_radius: f32,
+        pub bottom_radius: f32,
+        pub power: f32,
+    }
+}
+
 use std::time::Duration;
 use windows::core::{w, ComInterface, HSTRING};
 use windows::Foundation::Numerics::{Vector2, Vector3};
