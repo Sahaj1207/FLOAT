@@ -2,12 +2,14 @@ import React, { useEffect, useState } from "react";
 import {
   ClipboardList,
   Clock,
+  Droplets,
   HardDrive,
   LifeBuoy,
   MousePointer2,
   ScanText,
   Search,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   Zap,
 } from "lucide-react";
@@ -24,6 +26,12 @@ type Tip = { Icon: React.ElementType; title: string; text: string };
 
 /** What's new, per feature release. Patch releases have no entry, so they don't show it. */
 const WHATS_NEW: Record<string, Tip[]> = {
+  "3.2": [
+    { Icon: Droplets, title: "Mac glass", text: "Frosted glass that bends light at its edge, drawn like macOS. Settings › Appearance." },
+    { Icon: SlidersHorizontal, title: "Clear to frosted", text: "Settings › Appearance › Glass: from see-through to fully frosted, like Apple's slider." },
+    { Icon: Sparkles, title: "Feels more like a Mac", text: "Apple's corners, glass that turns light over bright windows, and numbers that roll." },
+    { Icon: Search, title: "Search inside documents", text: "Search finds files by the words in them. Ctrl+Y previews with Quick Look." },
+  ],
   "3.1": [
     { Icon: Clock, title: "The time on the island", text: "Settings › Island › Show the time: the time, or the time and date taking turns." },
     { Icon: Sparkles, title: "A new icon", text: "FLOAT now has its own icon in the taskbar, Start and the tray." },

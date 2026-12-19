@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.2.0
+
+Glass and detail, closer to a Mac than ever.
+
+- **Mac glass.** The glass is now drawn like macOS: FLOAT reads what's behind the island and draws Apple's material from it. Colour comes through rich and deep while text and detail melt away, light bends at the curved edge, and a crisp lit edge faces the light with a fainter glint on the opposite side. Settings › Appearance › Mac glass (on by default). While it shows, FLOAT is left out of screenshots and screen sharing, as Windows requires for this; turn Mac glass off to include it.
+- **From clear to frosted.** Settings › Appearance › Glass now runs from see-through glass to a heavy frost that hides everything behind it and keeps the island's text easiest to read, like Apple's Liquid Glass slider.
+- **Light and dark glass.** Over bright windows the glass turns light and its text turns dark, as on macOS; it switches back over dark backgrounds.
+- **Apple's corners everywhere.** Every corner inside the island and in Settings now uses Apple's continuous curve, or is a true capsule like Apple's buttons and switches. Tiles and buttons sit concentric with the island's corners, with an even margin all round (the open island is a little taller for it).
+- **Motion like Apple's.** Content changes blur, scale and fade on Apple's springs; the clock, timers and volume roll their digits. Windows' Animation effects switch works like Reduce Motion.
+- **Search inside documents.** Search finds files by the words inside them, from the Windows Search index, and lists apps about six times faster. Ctrl+Y (or the eye on a file) opens a Quick Look preview beside the results.
+- **Liquid motion (preview).** Settings › Appearance › Liquid motion: Windows animates the island's shape and glass itself, at your screen's refresh rate, so it stays smooth even when FLOAT is busy.
+- **Glass in Battery Saver.** The island switches to its solid style while Battery Saver or Windows' Transparency effects are off, instead of showing black glass.
+- **Fixes.** Data files saved by Notepad or PowerShell (with a byte order mark) are read correctly again. Lists fade out under the island's edge instead of showing a scrollbar.
+
 ## 3.1.0
 
 - **The time on the island.** Settings › Island › Show the time: when nothing is happening, the island shows the time on its left, or the time and the date taking turns. Off by default; music, timers and alerts take over as usual.
