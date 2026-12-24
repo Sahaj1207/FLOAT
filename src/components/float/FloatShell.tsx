@@ -23,6 +23,7 @@ import {
   setHitRegions,
   subscribeToIslandHover,
   subscribeToWindowFocus,
+  subscribeToAsk,
   subscribeToIslandCommand,
   changeVolume,
   subscribeToVolumeChanged,
@@ -66,6 +67,7 @@ import { loadSettings, saveSettings, subscribeToSettings, FloatSettings } from "
 import { useActivities } from "../../activities/useActivities";
 import { Activity, ActivityPriority, isStatusActivity } from "../../activities/types";
 import { timer, useTimerState } from "../../activities/timerStore";
+import { noteList } from "../../activities/notesStore";
 import { focus, focusFinished, useFocusState } from "../../activities/focusStore";
 import { useNextEvent } from "./Widgets";
 import { MicOff } from "lucide-react";
@@ -122,6 +124,7 @@ const NOTIFICATION_DWELL_MS = 3500;
 const VOLUME_HUD_MS = 1600;
 const STATUS_HUD_MS = 2600;
 const TIMER_DONE_MS = 10_000;
+const NOTE_ADDED_MS = 2_500;
 const DOWNLOAD_MS = 7000;
 // A call banner stays until the call's notification goes away, at most this long.
 const CALL_MAX_MS = 45_000;
@@ -409,12 +412,34 @@ const FloatShell: React.FC = () => {
 
   useEffect(
     () =>
-      timer.onFinish((durationMs) => {
+      timer.onFinish((durationMs, label) => {
         playChime();
-        show({ kind: "timerDone", id: "timerDone", priority: ActivityPriority.timerDone, durationMs }, TIMER_DONE_MS);
+        show({ kind: "timerDone", id: "timerDone", priority: ActivityPriority.timerDone, durationMs, label }, TIMER_DONE_MS);
       }),
     [show]
   );
+
+  // Timers and notes sent by TIDE: done without opening the island.
+  useEffect(() => {
+    let isMounted = true;
+    let unlisten: (() => void) | null = null;
+    subscribeToAsk((ask) => {
+      if (ask.kind === "timer") {
+        timer.start(ask.seconds * 1000, ask.label || undefined);
+      } else {
+        noteList.add(ask.text);
+        const title = ask.text.trim().split("\n")[0].slice(0, 80);
+        show({ kind: "noteAdded", id: "noteAdded", priority: ActivityPriority.noteAdded, title }, NOTE_ADDED_MS);
+      }
+    }).then((fn) => {
+      if (isMounted) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      isMounted = false;
+      unlisten?.();
+    };
+  }, [show]);
 
   // Album-art accent tints the equalizer, progress and a soft glow.
   const accent = useArtColor(useAlbumArt(activeMedia));

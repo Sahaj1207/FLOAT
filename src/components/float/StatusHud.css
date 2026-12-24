@@ -248,7 +248,8 @@
 }
 
 /* Copy Text */
-.status-hud-icon.copied {
+.status-hud-icon.copied,
+.status-hud-icon.note {
   color: var(--tint);
 }
 

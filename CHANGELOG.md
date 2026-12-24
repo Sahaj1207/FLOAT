@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.0
+
+- **Works with TIDE.** Timers and notes typed in TIDE's Search land on the island: `timer 10 min tea` counts down here under its own name, and `note call the bank` is added to your notes. Any program or shortcut can do the same with `float.exe --timer 600 "Tea"` and `float.exe --note "Call the bank"` while FLOAT runs.
+
 ## 3.2.0
 
 Glass and detail, closer to a Mac than ever.

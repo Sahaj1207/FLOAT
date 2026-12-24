@@ -26,6 +26,9 @@ type Tip = { Icon: React.ElementType; title: string; text: string };
 
 /** What's new, per feature release. Patch releases have no entry, so they don't show it. */
 const WHATS_NEW: Record<string, Tip[]> = {
+  "3.3": [
+    { Icon: Clock, title: "Works with TIDE", text: "Type a timer or a note in TIDE's Search and it lands here, with its name." },
+  ],
   "3.2": [
     { Icon: Droplets, title: "Mac glass", text: "Frosted glass that bends light at its edge, drawn like macOS. Settings › Appearance." },
     { Icon: SlidersHorizontal, title: "Clear to frosted", text: "Settings › Appearance › Glass: from see-through to fully frosted, like Apple's slider." },

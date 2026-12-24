@@ -8,6 +8,7 @@ macro_rules! dlog {
     };
 }
 
+mod ask;
 mod appicon;
 mod autostart;
 mod backdrop;
@@ -54,7 +55,9 @@ pub fn run() {
         // Must be registered first: a second launch just opens the island.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // `float.exe --copy-text` starts Copy Text (for custom shortcuts).
-            if args.iter().any(|a| a == "--copy-text") {
+            if let Some(ask) = ask::read(&args) {
+                ask::pass_on(app, ask);
+            } else if args.iter().any(|a| a == "--copy-text") {
                 textgrab::start(app);
             } else if args.iter().any(|a| a == "--settings") {
                 settingswin::open(app, None);

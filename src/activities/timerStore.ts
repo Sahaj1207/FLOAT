@@ -17,6 +17,8 @@ export interface TimerState {
   frozenMs: number;
   /** True once a timer has been started or a stopwatch has run. */
   active: boolean;
+  /** What the timer is for ("Tea"), if it was given a name. */
+  label?: string;
 }
 
 const initial: TimerState = { mode: "timer", running: false, durationMs: 0, anchor: 0, frozenMs: 0, active: false };
@@ -24,7 +26,7 @@ const initial: TimerState = { mode: "timer", running: false, durationMs: 0, anch
 let state: TimerState = initial;
 let finishTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
-const finishListeners = new Set<(durationMs: number) => void>();
+const finishListeners = new Set<(durationMs: number, label?: string) => void>();
 
 function set(next: TimerState) {
   state = next;
@@ -39,9 +41,9 @@ function set(next: TimerState) {
 }
 
 function finish() {
-  const { durationMs } = state;
+  const { durationMs, label } = state;
   set({ ...initial, mode: "timer" });
-  finishListeners.forEach((l) => l(durationMs));
+  finishListeners.forEach((l) => l(durationMs, label));
 }
 
 /** Remaining (timer) or elapsed (stopwatch) milliseconds right now. */
@@ -51,8 +53,8 @@ export function timerValue(s: TimerState = state): number {
 }
 
 export const timer = {
-  start(durationMs: number) {
-    set({ mode: "timer", running: true, durationMs, anchor: Date.now() + durationMs, frozenMs: durationMs, active: true });
+  start(durationMs: number, label?: string) {
+    set({ mode: "timer", running: true, durationMs, anchor: Date.now() + durationMs, frozenMs: durationMs, active: true, label });
   },
   startStopwatch() {
     set({ mode: "stopwatch", running: true, durationMs: 0, anchor: Date.now(), frozenMs: 0, active: true });
@@ -69,8 +71,8 @@ export const timer = {
   reset(mode: TimerMode = state.mode) {
     set({ ...initial, mode });
   },
-  /** Called with the timer's length when it reaches zero. */
-  onFinish(listener: (durationMs: number) => void) {
+  /** Called with the timer's length and name when it reaches zero. */
+  onFinish(listener: (durationMs: number, label?: string) => void) {
     finishListeners.add(listener);
     return () => {
       finishListeners.delete(listener);

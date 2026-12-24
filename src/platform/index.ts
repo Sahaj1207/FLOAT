@@ -196,6 +196,13 @@ export async function subscribeToIslandCommand(
   });
 }
 
+/** What another program (TIDE) asked for on FLOAT's command line. */
+export type Ask = { kind: "timer"; seconds: number; label: string } | { kind: "note"; text: string };
+
+export async function subscribeToAsk(callback: (ask: Ask) => void): Promise<UnlistenFn> {
+  return await listen<Ask>("ask", (event) => callback(event.payload));
+}
+
 /** The global hotkey that opens search, or null if none could be registered. */
 export async function getSearchHotkey(): Promise<string | null> {
   try {

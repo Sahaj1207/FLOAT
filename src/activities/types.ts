@@ -35,6 +35,7 @@ export const ActivityPriority = {
   call: 118,
   // User-initiated feedback wins over everything else.
   textCopied: 119,
+  noteAdded: 119,
   mic: 120,
   volume: 120,
   brightness: 120,
@@ -197,6 +198,16 @@ export interface TimerDoneActivity {
   id: string;
   priority: number;
   durationMs: number;
+  /** What it was for, if it was given a name. */
+  label?: string;
+}
+
+export interface NoteAddedActivity {
+  kind: "noteAdded";
+  id: string;
+  priority: number;
+  /** The note's first line. */
+  title: string;
 }
 
 export type Activity =
@@ -204,6 +215,7 @@ export type Activity =
   | MeetingActivity
   | FocusSummaryActivity
   | TextCopiedActivity
+  | NoteAddedActivity
   | UpdateActivity
   | MicActivity
   | TimerActivity
@@ -232,10 +244,11 @@ export type StatusActivity =
   | CallActivity
   | FocusSummaryActivity
   | TextCopiedActivity
+  | NoteAddedActivity
   | MicActivity
   | BrightnessActivity;
 
-const STATUS_KINDS = new Set<string>(["battery", "privacy", "focus", "timerDone", "bluetooth", "shelf", "download", "call", "focusSummary", "textCopied", "mic", "brightness"]);
+const STATUS_KINDS = new Set<string>(["battery", "privacy", "focus", "timerDone", "bluetooth", "shelf", "download", "call", "focusSummary", "textCopied", "noteAdded", "mic", "brightness"]);
 
 export const isStatusActivity = (a: Activity | null): a is StatusActivity => a !== null && STATUS_KINDS.has(a.kind);
 

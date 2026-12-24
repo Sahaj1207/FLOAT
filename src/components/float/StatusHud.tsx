@@ -3,7 +3,7 @@ import { BatteryActivity, DownloadActivity, StatusActivity } from "../../activit
 import { TimerIcon } from "./Timer";
 import { TrayIcon } from "./Shelf";
 import { formatTimer } from "../../activities/timerStore";
-import { ArrowDownToLine, BellDot, Bluetooth, Mic, MicOff, ScanText, FolderOpen, Moon, Phone, Share2, Sun, Zap } from "lucide-react";
+import { ArrowDownToLine, BellDot, Bluetooth, Mic, MicOff, ScanText, FolderOpen, Moon, Phone, Share2, StickyNote, Sun, Zap } from "lucide-react";
 import { openDownload } from "../../platform";
 import { AppIcon } from "./AppIcon";
 import "./StatusHud.css";
@@ -27,7 +27,7 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
       return (
         <div className="status-hud">
           <TimerIcon />
-          <span className="status-hud-label">Timer done</span>
+          <span className="status-hud-label">{activity.label || "Timer done"}</span>
           <span className="status-hud-detail">{formatTimer(activity.durationMs)}</span>
         </div>
       );
@@ -69,6 +69,16 @@ export const StatusHud: React.FC<{ activity: StatusActivity }> = ({ activity }) 
             <Mic className="status-hud-icon" strokeWidth={2.2} />
           )}
           <span className="status-hud-label">{activity.muted ? "Microphone off" : "Microphone on"}</span>
+        </div>
+      );
+    case "noteAdded":
+      return (
+        <div className="status-hud">
+          <StickyNote className="status-hud-icon note" strokeWidth={2.2} />
+          <span className="status-hud-label">Note added</span>
+          <span className="status-hud-detail" title={activity.title}>
+            {activity.title}
+          </span>
         </div>
       );
     case "textCopied":

@@ -72,6 +72,10 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--float-text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .timer-pill-readout {

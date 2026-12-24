@@ -47,7 +47,7 @@ const PauseResume: React.FC<{ state: TimerState; size?: "sm" | "md" }> = ({ stat
 export const TimerPill: React.FC<{ state: TimerState }> = ({ state }) => (
   <div className="timer-pill">
     <TimerIcon />
-    <span className="timer-pill-label">{state.mode === "timer" ? "Timer" : "Stopwatch"}</span>
+    <span className="timer-pill-label">{state.mode === "timer" ? state.label || "Timer" : "Stopwatch"}</span>
     <TimerReadout state={state} className="timer-pill-readout" />
     <PauseResume state={state} size="sm" />
   </div>
